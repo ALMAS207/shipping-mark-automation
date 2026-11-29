@@ -12,53 +12,53 @@ from openpyxl.styles import Font, PatternFill, Alignment
 
 st.set_page_config(page_title="Shipping Mark Automation Pro", page_icon="📦", layout="wide")
 
-# Visual-only styling: dashboard appearance only; Excel generation and print settings are unchanged.
+# Visual-only styling: Design 3 sidebar dashboard. Excel generation and print layout logic are untouched.
 st.markdown("""
 <style>
-:root { --navy:#082e70; --blue:#1265d8; --sky:#22a8f0; --line:#cfe0fb; --ink:#0b285c; }
-.stApp, [data-testid="stAppViewContainer"] { background:#f4f8ff !important; color:var(--ink) !important; }
-[data-testid="stHeader"] { background:rgba(244,248,255,.92) !important; }
-[data-testid="stMainBlockContainer"], .block-container { max-width:1240px !important; padding:1.3rem 2rem 2.5rem !important; margin:auto !important; }
+:root { --navy:#06265f; --navy2:#0a3b82; --blue:#1674e8; --cyan:#32c5f4; --ink:#102d5c; --line:#d7e4f6; }
+.stApp, [data-testid="stAppViewContainer"] { background:#f4f7fc !important; color:var(--ink) !important; }
+[data-testid="stHeader"] { background:rgba(244,247,252,.94) !important; }
+[data-testid="stMainBlockContainer"], .block-container { max-width:1420px !important; padding:1.6rem 2.2rem 2.8rem !important; }
+[data-testid="stSidebar"] { background:linear-gradient(180deg,#061e4d 0%,#073777 58%,#075c9c 100%) !important; border-right:1px solid rgba(255,255,255,.12); }
+[data-testid="stSidebar"] > div:first-child { background:transparent !important; }
+[data-testid="stSidebar"] * { color:#eaf4ff !important; }
+[data-testid="stSidebar"] [data-testid="stMarkdownContainer"] p { color:#d5e8ff !important; }
+[data-testid="stSidebar"] hr { border-color:rgba(255,255,255,.18) !important; }
 h1,h2,h3,p,label,[data-testid="stMarkdownContainer"] { color:var(--ink); }
 [data-testid="stMarkdownContainer"] p { line-height:1.55; }
-[data-testid="stCaptionContainer"] { color:#607596 !important; font-size:.82rem; }
-.sm-hero {
-  background:linear-gradient(112deg,#08265f 0%,#0b4ca8 58%,#087fc9 100%);
-  border-radius:0 0 24px 24px; padding:1.35rem 1.8rem 1.25rem;
-  color:#fff; margin:-1.3rem -2rem 1.35rem; box-shadow:0 12px 30px rgba(8,46,112,.18);
-  display:flex; align-items:center; gap:1.2rem; position:relative; overflow:hidden;
-}
-.sm-hero:after { content:""; position:absolute; width:300px;height:300px;border:1px solid rgba(255,255,255,.12);border-radius:50%;right:5%;top:-190px;box-shadow:0 0 0 28px rgba(255,255,255,.035),0 0 0 58px rgba(255,255,255,.025); }
-.sm-hero-icon { width:76px;height:76px;flex:0 0 76px;display:grid;place-items:center; }
-.sm-hero-title { color:#fff;font-size:clamp(1.7rem,3vw,2.7rem);font-weight:850;letter-spacing:-.04em;line-height:1.08; }
-.sm-hero-title span { color:#55d8ff; }
-.sm-hero-sub { color:#e4f2ff;font-size:.98rem;margin-top:.35rem;letter-spacing:.025em; }
-.sm-version { margin-left:auto;white-space:nowrap;border:1px solid rgba(117,239,197,.7);border-radius:999px;padding:.55rem .85rem;color:#fff;background:rgba(0,0,0,.12);font-size:.84rem;font-weight:750;z-index:1; }
-.sm-welcome { background:linear-gradient(100deg,#e4efff,#d5e8ff);border:1px solid #9fc4ff;border-radius:14px;padding:1rem 1.2rem;margin:.5rem 0 1.2rem;display:flex;gap:.9rem;align-items:center;color:#0a2d68; }
-.sm-welcome-icon { width:46px;height:46px;border-radius:50%;background:#1672e8;color:#fff;display:grid;place-items:center;font-size:1.5rem;flex:0 0 46px; }
+[data-testid="stCaptionContainer"] { color:#71839e !important; font-size:.82rem; }
+.sm-sidebar-brand { text-align:center; padding:1.1rem .5rem 1.25rem; }
+.sm-sidebar-logo { width:78px;height:66px;margin:0 auto .8rem; }
+.sm-sidebar-name { color:#fff;font-size:1.16rem;font-weight:850;line-height:1.25; }
+.sm-sidebar-tag { color:#9fdcff;font-size:.76rem;margin-top:.4rem;letter-spacing:.04em; }
+.sm-side-nav { display:block;text-decoration:none !important;color:#eff7ff !important;padding:.72rem .85rem;margin:.35rem 0;border-radius:10px;font-weight:700;background:rgba(255,255,255,.075);border:1px solid rgba(255,255,255,.07); }
+.sm-side-nav:first-of-type { background:linear-gradient(100deg,#1679ed,#0756bd);box-shadow:0 6px 16px rgba(0,0,0,.15); }
+.sm-side-note { color:#c3dcf9;font-size:.78rem;line-height:1.55;padding:.85rem .75rem;border:1px solid rgba(255,255,255,.15);border-radius:12px;background:rgba(255,255,255,.06); }
+.sm-main-top { display:flex;align-items:center;justify-content:space-between;gap:1rem;margin:.15rem 0 1.2rem; }
+.sm-page-title { font-size:1.7rem;font-weight:850;color:#0a2e69;letter-spacing:-.03em; }
+.sm-page-sub { color:#6c7f9d;font-size:.9rem;margin-top:.15rem; }
+.sm-status { color:#087c54;background:#e6f8ef;border:1px solid #b8ebd0;border-radius:999px;padding:.45rem .8rem;font-weight:800;font-size:.78rem;white-space:nowrap; }
+.sm-welcome { background:linear-gradient(105deg,#e7f1ff,#d9ebff);border:1px solid #bdd7fb;border-radius:17px;padding:1.15rem 1.35rem;margin:.2rem 0 1.25rem;display:flex;gap:1rem;align-items:center;box-shadow:0 6px 18px rgba(16,65,130,.055); }
+.sm-welcome-icon { width:52px;height:52px;border-radius:15px;background:linear-gradient(145deg,#1685f5,#0754c7);color:#fff;display:grid;place-items:center;font-size:1.55rem;flex:0 0 52px;box-shadow:0 6px 14px rgba(18,103,218,.22); }
 .sm-welcome strong { display:block;font-size:1.08rem;color:#092b66; }
-.sm-welcome p { margin:.12rem 0 0;color:#173c78; }
-[data-testid="stFileUploader"] { background:#fff;border:1px solid #c9dcfa;border-radius:16px;padding:1rem 1rem .7rem;box-shadow:0 6px 18px rgba(17,67,133,.07); }
+.sm-welcome p { margin:.12rem 0 0;color:#31527f; }
+.sm-upload-heading { font-size:1.12rem;font-weight:850;color:#12366e;margin:.35rem 0 .75rem; }
+[data-testid="stFileUploader"] { background:#fff;border:1px solid #d5e2f5;border-radius:16px;padding:1rem 1rem .7rem;box-shadow:0 7px 22px rgba(18,55,105,.065); }
 [data-testid="stFileUploader"] label { font-size:1.02rem;font-weight:800;color:#0a3478 !important; }
-[data-testid="stFileUploader"] section { border:1.5px dashed #8ab8ff !important;border-radius:12px !important;background:#f8fbff !important;padding:.8rem !important; }
-[data-testid="stFileUploader"] section:hover { border-color:#1769dc !important;background:#eef5ff !important; }
+[data-testid="stFileUploader"] section { border:1.5px dashed #91b9f1 !important;border-radius:12px !important;background:#f7faff !important;padding:.8rem !important; }
+[data-testid="stFileUploader"] section:hover { border-color:#1769dc !important;background:#edf5ff !important; }
 [data-testid="stFileUploader"] button { border-radius:9px !important;font-weight:750 !important; }
-.stButton > button[kind="primary"] {
- min-height:3.55rem;border:0 !important;border-radius:13px !important;
- background:linear-gradient(100deg,#1685ed,#0744d4) !important;color:#fff !important;
- font-size:1.12rem !important;font-weight:850 !important;
- box-shadow:0 9px 22px rgba(15,91,211,.23);transition:transform .15s ease,box-shadow .15s ease;
-}
+.stButton > button[kind="primary"] { min-height:3.55rem;border:0 !important;border-radius:13px !important;background:linear-gradient(100deg,#1685ed,#0744d4) !important;color:#fff !important;font-size:1.12rem !important;font-weight:850 !important;box-shadow:0 9px 22px rgba(15,91,211,.23);transition:transform .15s ease,box-shadow .15s ease; }
 .stButton > button[kind="primary"]:hover { transform:translateY(-1px);box-shadow:0 13px 26px rgba(15,91,211,.3); }
 .stDownloadButton button { min-height:3rem;border:0 !important;border-radius:11px !important;background:linear-gradient(100deg,#07875e,#13a879) !important;color:white !important;font-weight:800 !important; }
 [data-testid="stAlert"] { border-radius:13px !important;box-shadow:0 4px 14px rgba(16,54,104,.045); }
 [data-testid="stExpander"] { background:#fff !important;border:1px solid #d5e3f7 !important;border-radius:13px !important;overflow:hidden; }
 [data-testid="stExpander"] summary { color:#103777 !important;font-weight:750; }
 .sm-section-title { color:#0a3478;font-size:1.15rem;font-weight:850;margin:.2rem 0 .7rem; }
-.sm-panel { background:#fff;border:1px solid #cbdcf5;border-radius:15px;overflow:hidden;box-shadow:0 5px 16px rgba(18,64,126,.055);height:100%; }
-.sm-panel-head { padding:.78rem 1rem;background:linear-gradient(100deg,#0b4da7,#12377d);color:white;font-weight:800;font-size:1.05rem; }
+.sm-panel { background:#fff;border:1px solid #d4e1f3;border-radius:15px;overflow:hidden;box-shadow:0 6px 18px rgba(18,64,126,.055);height:100%; }
+.sm-panel-head { padding:.82rem 1rem;background:linear-gradient(100deg,#0b4da7,#12377d);color:white;font-weight:800;font-size:1.05rem; }
 .sm-panel-body { padding:.85rem 1rem;color:#142f60; }
-.sm-rule { padding:.28rem 0;font-weight:650; }
+.sm-rule { padding:.32rem 0;font-weight:650; }
 .sm-check { color:#23984b;font-weight:900;margin-right:.45rem; }
 .sm-features { display:grid;grid-template-columns:repeat(4,1fr);padding:1.1rem .35rem; }
 .sm-feature { text-align:center;padding:.3rem .5rem;border-right:1px solid #d6e4f7;color:#12366e;font-weight:750; }
@@ -69,14 +69,30 @@ h1,h2,h3,p,label,[data-testid="stMarkdownContainer"] { color:var(--ink); }
 hr { border-color:#d7e4f6 !important;margin:1.5rem 0 !important; }
 @media(max-width:760px) {
  [data-testid="stMainBlockContainer"],.block-container { padding:1rem 1rem 2rem !important; }
- .sm-hero { margin:-1rem -1rem 1rem;padding:1rem;gap:.7rem; }
- .sm-hero-icon { width:48px;height:48px;flex-basis:48px; }
- .sm-version { display:none; }
+ .sm-main-top { align-items:flex-start;flex-direction:column; }
  .sm-features { grid-template-columns:repeat(2,1fr);row-gap:1rem; }
  .sm-feature:nth-child(2) { border-right:0; }
 }
 </style>
 """, unsafe_allow_html=True)
+
+with st.sidebar:
+    st.markdown("""
+    <div class="sm-sidebar-brand">
+      <svg class="sm-sidebar-logo" viewBox="0 0 100 80" fill="none" xmlns="http://www.w3.org/2000/svg">
+        <path d="M50 8c-10 0-13 15-3 20l-3 7-34 27c-5 4-2 11 4 11h72c6 0 9-7 4-11L60 35l-3-7c10-5 7-20-7-20Z" stroke="white" stroke-width="5" stroke-linecap="round" stroke-linejoin="round"/>
+        <path d="M14 65h72" stroke="#55d8ff" stroke-width="4" stroke-linecap="round"/>
+      </svg>
+      <div class="sm-sidebar-name">Shipping Mark<br>Automation Pro</div>
+      <div class="sm-sidebar-tag">GARMENT WORKFLOW AUTOMATION</div>
+    </div>
+    <a class="sm-side-nav" href="#home">⌂ &nbsp; Home</a>
+    <a class="sm-side-nav" href="#upload-section">▣ &nbsp; Upload Files</a>
+    <a class="sm-side-nav" href="#guidelines-section">▤ &nbsp; Guide & Rules</a>
+    <a class="sm-side-nav" href="#features-section">✦ &nbsp; Features</a>
+    <hr>
+    <div class="sm-side-note"><b>Ready to Generate?</b><br>Upload your Packing List and Shipping Mark Format to begin.</div>
+    """, unsafe_allow_html=True)
 
 DESTINATIONS = {
     "SYDNEY": "AU/SYDNEY",
@@ -853,23 +869,15 @@ def get_format_styles(upload):
     return next(iter(styles))
 
 st.markdown("""
-<div class="sm-hero">
-  <div class="sm-hero-icon">
-    <svg viewBox="0 0 100 80" width="76" height="66" fill="none" xmlns="http://www.w3.org/2000/svg">
-      <path d="M50 8c-10 0-13 15-3 20l-3 7-34 27c-5 4-2 11 4 11h72c6 0 9-7 4-11L60 35l-3-7c10-5 7-20-7-20Z" stroke="white" stroke-width="5" stroke-linecap="round" stroke-linejoin="round"/>
-      <path d="M14 65h72" stroke="white" stroke-width="4" stroke-linecap="round"/>
-    </svg>
-  </div>
-  <div>
-    <div class="sm-hero-title">Shipping Mark <span>Automation Pro</span></div>
-    <div class="sm-hero-sub">Online Web Version&nbsp; • &nbsp;Fast&nbsp; • &nbsp;Accurate&nbsp; • &nbsp;Professional</div>
-  </div>
-  <div class="sm-version">✓ &nbsp;Updated Version</div>
+<div id="home" class="sm-main-top">
+  <div><div class="sm-page-title">Dashboard Overview</div><div class="sm-page-sub">Manage your Packing List and Shipping Mark files in one place.</div></div>
+  <div class="sm-status">● &nbsp; System Ready</div>
 </div>
 <div class="sm-welcome">
-  <div class="sm-welcome-icon">i</div>
+  <div class="sm-welcome-icon">✦</div>
   <div><strong>Welcome to Shipping Mark Automation Pro!</strong><p>Packing List ও Shipping Mark Format Upload করুন এবং স্বয়ংক্রিয়ভাবে Professional Shipping Mark তৈরি করুন।</p></div>
 </div>
+<div id="upload-section" class="sm-upload-heading">01 &nbsp; Upload Your Excel Files</div>
 """, unsafe_allow_html=True)
 
 with st.expander("কাজের নিয়ম ও গুরুত্বপূর্ণ তথ্য", expanded=False):
@@ -953,7 +961,7 @@ if st.button("🚀 সব Style-এর Shipping Mark তৈরি করুন",
 
 
 st.markdown("""
-<div class="sm-section-title">Shipping Mark Workflow & Quality Checks</div>
+<div id="guidelines-section" class="sm-section-title">Shipping Mark Workflow & Quality Checks</div>
 <div style="display:grid;grid-template-columns:1fr 1fr;gap:1rem;">
   <div class="sm-panel">
     <div class="sm-panel-head">⚙️ &nbsp; Shipping Mark Rules & Guidelines</div>
@@ -966,7 +974,7 @@ st.markdown("""
     </div>
   </div>
   <div class="sm-panel">
-    <div class="sm-panel-head" style="background:linear-gradient(100deg,#0c8064,#12a77b);">★ &nbsp; Key Features</div>
+    <div id="features-section" class="sm-panel-head" style="background:linear-gradient(100deg,#0c8064,#12a77b);">★ &nbsp; Key Features</div>
     <div class="sm-features">
       <div class="sm-feature"><span class="sm-feature-icon">✓</span>QC<br>Checking</div>
       <div class="sm-feature"><span class="sm-feature-icon">⚡</span>Fast<br>Generation</div>
