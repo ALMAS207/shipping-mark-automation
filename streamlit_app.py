@@ -12,112 +12,68 @@ from openpyxl.styles import Font, PatternFill, Alignment
 
 st.set_page_config(page_title="Shipping Mark Automation Pro", page_icon="📦", layout="wide")
 
-# Visual-only styling: presentation changes only; Excel and print generation remain untouched.
+# Visual-only styling: dashboard appearance only; Excel generation and print settings are unchanged.
 st.markdown("""
 <style>
-:root {
-    --sm-ink: #172554;
-    --sm-muted: #64748b;
-    --sm-blue: #1d4ed8;
-    --sm-line: #dbe4f0;
+:root { --navy:#082e70; --blue:#1265d8; --sky:#22a8f0; --line:#cfe0fb; --ink:#0b285c; }
+.stApp, [data-testid="stAppViewContainer"] { background:#f4f8ff !important; color:var(--ink) !important; }
+[data-testid="stHeader"] { background:rgba(244,248,255,.92) !important; }
+[data-testid="stMainBlockContainer"], .block-container { max-width:1240px !important; padding:1.3rem 2rem 2.5rem !important; margin:auto !important; }
+h1,h2,h3,p,label,[data-testid="stMarkdownContainer"] { color:var(--ink); }
+[data-testid="stMarkdownContainer"] p { line-height:1.55; }
+[data-testid="stCaptionContainer"] { color:#607596 !important; font-size:.82rem; }
+.sm-hero {
+  background:linear-gradient(112deg,#08265f 0%,#0b4ca8 58%,#087fc9 100%);
+  border-radius:0 0 24px 24px; padding:1.35rem 1.8rem 1.25rem;
+  color:#fff; margin:-1.3rem -2rem 1.35rem; box-shadow:0 12px 30px rgba(8,46,112,.18);
+  display:flex; align-items:center; gap:1.2rem; position:relative; overflow:hidden;
 }
-.stApp, [data-testid="stAppViewContainer"] {
-    background: #f3f6fb !important;
-    color: var(--sm-ink) !important;
-}
-[data-testid="stHeader"] { background: rgba(243, 246, 251, .92) !important; }
-[data-testid="stMainBlockContainer"], .block-container {
-    max-width: 1160px !important;
-    padding: 2rem 2rem 3rem !important;
-    margin: 0 auto !important;
-}
-[data-testid="stMain"] { background: transparent !important; }
-h1, h2, h3, p, label, [data-testid="stMarkdownContainer"] {
-    color: var(--sm-ink);
-}
-h1 {
-    font-size: clamp(2rem, 3vw, 2.65rem) !important;
-    font-weight: 850 !important;
-    letter-spacing: -.045em;
-    text-align: center;
-    margin-bottom: .15rem !important;
-}
-[data-testid="stCaptionContainer"] {
-    color: var(--sm-muted) !important;
-    text-align: center;
-    font-size: .88rem;
-    letter-spacing: .025em;
-}
-[data-testid="stAlert"] {
-    background: #ffffff !important;
-    border: 1px solid var(--sm-line) !important;
-    border-left: 4px solid #3b82f6 !important;
-    border-radius: 14px !important;
-    box-shadow: 0 5px 18px rgba(15, 23, 42, .045);
-    padding: 1rem 1.15rem !important;
-}
-[data-testid="stFileUploader"] {
-    background: #ffffff;
-    border: 1px solid var(--sm-line);
-    border-radius: 16px;
-    padding: 1rem 1.1rem .7rem;
-    box-shadow: 0 5px 18px rgba(15, 23, 42, .045);
-}
-[data-testid="stFileUploader"] section {
-    border: 1.5px dashed #93b4ef !important;
-    border-radius: 12px !important;
-    background: #f6f9ff !important;
-    padding: .8rem !important;
-    transition: border-color .18s ease, background .18s ease;
-}
-[data-testid="stFileUploader"] section:hover {
-    border-color: var(--sm-blue) !important;
-    background: #eef4ff !important;
-}
-[data-testid="stFileUploader"] button {
-    border-radius: 9px !important;
-    font-weight: 700 !important;
-}
+.sm-hero:after { content:""; position:absolute; width:300px;height:300px;border:1px solid rgba(255,255,255,.12);border-radius:50%;right:5%;top:-190px;box-shadow:0 0 0 28px rgba(255,255,255,.035),0 0 0 58px rgba(255,255,255,.025); }
+.sm-hero-icon { width:76px;height:76px;flex:0 0 76px;display:grid;place-items:center; }
+.sm-hero-title { color:#fff;font-size:clamp(1.7rem,3vw,2.7rem);font-weight:850;letter-spacing:-.04em;line-height:1.08; }
+.sm-hero-title span { color:#55d8ff; }
+.sm-hero-sub { color:#e4f2ff;font-size:.98rem;margin-top:.35rem;letter-spacing:.025em; }
+.sm-version { margin-left:auto;white-space:nowrap;border:1px solid rgba(117,239,197,.7);border-radius:999px;padding:.55rem .85rem;color:#fff;background:rgba(0,0,0,.12);font-size:.84rem;font-weight:750;z-index:1; }
+.sm-welcome { background:linear-gradient(100deg,#e4efff,#d5e8ff);border:1px solid #9fc4ff;border-radius:14px;padding:1rem 1.2rem;margin:.5rem 0 1.2rem;display:flex;gap:.9rem;align-items:center;color:#0a2d68; }
+.sm-welcome-icon { width:46px;height:46px;border-radius:50%;background:#1672e8;color:#fff;display:grid;place-items:center;font-size:1.5rem;flex:0 0 46px; }
+.sm-welcome strong { display:block;font-size:1.08rem;color:#092b66; }
+.sm-welcome p { margin:.12rem 0 0;color:#173c78; }
+[data-testid="stFileUploader"] { background:#fff;border:1px solid #c9dcfa;border-radius:16px;padding:1rem 1rem .7rem;box-shadow:0 6px 18px rgba(17,67,133,.07); }
+[data-testid="stFileUploader"] label { font-size:1.02rem;font-weight:800;color:#0a3478 !important; }
+[data-testid="stFileUploader"] section { border:1.5px dashed #8ab8ff !important;border-radius:12px !important;background:#f8fbff !important;padding:.8rem !important; }
+[data-testid="stFileUploader"] section:hover { border-color:#1769dc !important;background:#eef5ff !important; }
+[data-testid="stFileUploader"] button { border-radius:9px !important;font-weight:750 !important; }
 .stButton > button[kind="primary"] {
-    min-height: 3.35rem;
-    border: 0 !important;
-    border-radius: 12px !important;
-    background: linear-gradient(105deg, #1d4ed8, #0284c7) !important;
-    color: #ffffff !important;
-    font-size: 1rem !important;
-    font-weight: 800 !important;
-    box-shadow: 0 9px 22px rgba(29, 78, 216, .20);
-    transition: transform .15s ease, box-shadow .15s ease;
+ min-height:3.55rem;border:0 !important;border-radius:13px !important;
+ background:linear-gradient(100deg,#1685ed,#0744d4) !important;color:#fff !important;
+ font-size:1.12rem !important;font-weight:850 !important;
+ box-shadow:0 9px 22px rgba(15,91,211,.23);transition:transform .15s ease,box-shadow .15s ease;
 }
-.stButton > button[kind="primary"]:hover {
-    transform: translateY(-1px);
-    box-shadow: 0 12px 26px rgba(29, 78, 216, .28);
-}
-.stDownloadButton button {
-    min-height: 3rem;
-    border: 0 !important;
-    border-radius: 11px !important;
-    background: linear-gradient(105deg, #047857, #059669) !important;
-    color: #ffffff !important;
-    font-weight: 800 !important;
-}
-[data-testid="stExpander"] {
-    background: #ffffff !important;
-    border: 1px solid var(--sm-line) !important;
-    border-radius: 14px !important;
-    overflow: hidden;
-    box-shadow: 0 4px 14px rgba(15, 23, 42, .035);
-}
-[data-testid="stExpander"] summary { color: var(--sm-ink) !important; font-weight: 700; }
-[data-testid="stVerticalBlock"] > [data-testid="stHorizontalBlock"] {
-    gap: 1.1rem;
-}
-hr { border-color: var(--sm-line) !important; margin: 1.8rem 0 !important; }
-@media (max-width: 760px) {
-    [data-testid="stMainBlockContainer"], .block-container {
-        padding: 1.2rem 1rem 2rem !important;
-    }
-    h1 { font-size: 1.75rem !important; }
+.stButton > button[kind="primary"]:hover { transform:translateY(-1px);box-shadow:0 13px 26px rgba(15,91,211,.3); }
+.stDownloadButton button { min-height:3rem;border:0 !important;border-radius:11px !important;background:linear-gradient(100deg,#07875e,#13a879) !important;color:white !important;font-weight:800 !important; }
+[data-testid="stAlert"] { border-radius:13px !important;box-shadow:0 4px 14px rgba(16,54,104,.045); }
+[data-testid="stExpander"] { background:#fff !important;border:1px solid #d5e3f7 !important;border-radius:13px !important;overflow:hidden; }
+[data-testid="stExpander"] summary { color:#103777 !important;font-weight:750; }
+.sm-section-title { color:#0a3478;font-size:1.15rem;font-weight:850;margin:.2rem 0 .7rem; }
+.sm-panel { background:#fff;border:1px solid #cbdcf5;border-radius:15px;overflow:hidden;box-shadow:0 5px 16px rgba(18,64,126,.055);height:100%; }
+.sm-panel-head { padding:.78rem 1rem;background:linear-gradient(100deg,#0b4da7,#12377d);color:white;font-weight:800;font-size:1.05rem; }
+.sm-panel-body { padding:.85rem 1rem;color:#142f60; }
+.sm-rule { padding:.28rem 0;font-weight:650; }
+.sm-check { color:#23984b;font-weight:900;margin-right:.45rem; }
+.sm-features { display:grid;grid-template-columns:repeat(4,1fr);padding:1.1rem .35rem; }
+.sm-feature { text-align:center;padding:.3rem .5rem;border-right:1px solid #d6e4f7;color:#12366e;font-weight:750; }
+.sm-feature:last-child { border:0; }
+.sm-feature-icon { display:block;font-size:1.8rem;color:#1470dd;margin-bottom:.3rem; }
+.sm-footer { background:linear-gradient(100deg,#09275e,#104a9a);color:white;border-radius:12px;padding:.9rem 1.1rem;margin-top:1.4rem;display:flex;justify-content:space-between;gap:1rem;flex-wrap:wrap;font-weight:700; }
+.sm-footer span { color:#dcecff; }
+hr { border-color:#d7e4f6 !important;margin:1.5rem 0 !important; }
+@media(max-width:760px) {
+ [data-testid="stMainBlockContainer"],.block-container { padding:1rem 1rem 2rem !important; }
+ .sm-hero { margin:-1rem -1rem 1rem;padding:1rem;gap:.7rem; }
+ .sm-hero-icon { width:48px;height:48px;flex-basis:48px; }
+ .sm-version { display:none; }
+ .sm-features { grid-template-columns:repeat(2,1fr);row-gap:1rem; }
+ .sm-feature:nth-child(2) { border-right:0; }
 }
 </style>
 """, unsafe_allow_html=True)
@@ -896,28 +852,38 @@ def get_format_styles(upload):
         )
     return next(iter(styles))
 
-st.title("📦 Shipping Mark Automation Pro")
-st.caption("Online Web Version • বাংলা / English • Build 2026.11.29.1")
 st.markdown("""
-<div style="text-align:center; margin: .2rem auto 1.4rem; max-width:760px;">
-  <div style="display:inline-block; padding:.38rem .9rem; border-radius:999px; background:#e7efff; color:#1d4ed8; font-size:.78rem; font-weight:800; letter-spacing:.08em;">SMART EXCEL WORKFLOW</div>
-  <p style="font-size:1.02rem; color:#475569; margin-top:.85rem;">Packing List ও Shipping Mark Format আপলোড করুন, Style অনুযায়ী স্বয়ংক্রিয়ভাবে Shipping Mark তৈরি করুন।</p>
+<div class="sm-hero">
+  <div class="sm-hero-icon">
+    <svg viewBox="0 0 100 80" width="76" height="66" fill="none" xmlns="http://www.w3.org/2000/svg">
+      <path d="M50 8c-10 0-13 15-3 20l-3 7-34 27c-5 4-2 11 4 11h72c6 0 9-7 4-11L60 35l-3-7c10-5 7-20-7-20Z" stroke="white" stroke-width="5" stroke-linecap="round" stroke-linejoin="round"/>
+      <path d="M14 65h72" stroke="white" stroke-width="4" stroke-linecap="round"/>
+    </svg>
+  </div>
+  <div>
+    <div class="sm-hero-title">Shipping Mark <span>Automation Pro</span></div>
+    <div class="sm-hero-sub">Online Web Version&nbsp; • &nbsp;Fast&nbsp; • &nbsp;Accurate&nbsp; • &nbsp;Professional</div>
+  </div>
+  <div class="sm-version">✓ &nbsp;Updated Version</div>
+</div>
+<div class="sm-welcome">
+  <div class="sm-welcome-icon">i</div>
+  <div><strong>Welcome to Shipping Mark Automation Pro!</strong><p>Packing List ও Shipping Mark Format Upload করুন এবং স্বয়ংক্রিয়ভাবে Professional Shipping Mark তৈরি করুন।</p></div>
 </div>
 """, unsafe_allow_html=True)
 
 with st.expander("কাজের নিয়ম ও গুরুত্বপূর্ণ তথ্য", expanded=False):
     st.markdown("একসঙ্গে একাধিক Style-এর আলাদা Packing List ও আলাদা Shipping Mark Format Upload করুন। Software শুধু Style No. মিলিয়ে pair করবে; Packing List ও Format-এর Order No. আলাদা হলেও Format reject করবে না। Output-এ Packing List-এর Order No. বসবে এবং QC REPORT-এ এই নিয়ম দেখাবে। প্রতিটি Style-এর Excel একটি ZIP ফাইলে দেবে। Carton range-এ 001 / 1 / 1.0 এবং cell-এর extra space থাকলেও চিনবে; Colour/Keycode/Size-এর বাইরের space স্বয়ংক্রিয়ভাবে পরিষ্কার করবে। Auto-fix করা বিষয় QC REPORT-এ লিখবে। Sheet name-এ SYDNEY, AU SYDNEY, NZ AUCKLAND বা extra space থাকলেও চিনবে। Carton সংখ্যা fixed নয়—Packing List-এর range থেকে যত Carton পাওয়া যাবে তত Label তৈরি হবে। Summary count থাকলে তার সঙ্গে মিলিয়ে দেখা হবে; অমিল হলে readable carton ranges generate হবে এবং QC REPORT-এ REVIEW warning দেখাবে। AU ও NZ Destination Master Sheet-ও output-এ থাকবে। নতুন Style-এর আলাদা numbered sheet না থাকলেও একই Destination-এর Master Layout ব্যবহার করে Shipping Mark তৈরি হবে; QC REPORT-এ fallback sheet-এর নাম থাকবে। Measurement Format-এ প্রথমে Carton No. + Style + Issue Qty + Blister Qty একই Destination-এ মিলবে; শুধু Dimension-এর শেষ মাপ 10 CM বা 13 CM হলে Shipping Mark 10% ছোট print scale-এ হবে, অন্য সব Measurement-এর print scale অপরিবর্তিত থাকবে; না পেলে Sydney/Brisbane/Perth-সহ অন্য Destination sheet-এ একই Carton ও Qty খুঁজবে। কোনো exact/unique mapping না থাকলে Measurement ফাঁকা থাকবে; Generate চলবে।")
-
 upload_col1, upload_col2 = st.columns(2, gap="large")
 with upload_col1:
     packing_files = st.file_uploader(
-        "১. Packing List Excel",
+        "📄  Packing List Upload — Excel",
         type=["xls", "xlsx", "xlsm"], accept_multiple_files=True,
         help="প্রতিটি Style-এর জন্য আলাদা Packing List Upload করুন। একসঙ্গে একাধিক ফাইল দেওয়া যাবে।"
     )
 with upload_col2:
     format_files = st.file_uploader(
-        "২. Shipping Mark Format Excel",
+        "▦  Shipping Mark Format Upload — Excel",
         type=["xlsx"], accept_multiple_files=True,
         help="প্রতিটি Style-এর জন্য matching Shipping Mark Format Upload করুন।"
     )
@@ -984,6 +950,34 @@ if st.button("🚀 সব Style-এর Shipping Mark তৈরি করুন",
         except Exception as e:
             st.error(f"Shipping Mark তৈরি হয়নি: {e}")
             st.info("Software Style No. দিয়ে Packing List ও Format pair করে। একই Style-এর একাধিক ফাইল থাকলে ambiguous pair আটকাবে; অনুমান করে ভুল Format ব্যবহার করবে না।")
+
+
+st.markdown("""
+<div class="sm-section-title">Shipping Mark Workflow & Quality Checks</div>
+<div style="display:grid;grid-template-columns:1fr 1fr;gap:1rem;">
+  <div class="sm-panel">
+    <div class="sm-panel-head">⚙️ &nbsp; Shipping Mark Rules & Guidelines</div>
+    <div class="sm-panel-body">
+      <div class="sm-rule"><span class="sm-check">✓</span>Format-এর Hanger Logo ও অবস্থান অপরিবর্তিত থাকবে</div>
+      <div class="sm-rule"><span class="sm-check">✓</span>Carton Measurement অনুযায়ী Shipping Mark-এর সাইজ হবে</div>
+      <div class="sm-rule"><span class="sm-check">✓</span>শুধু 13 CM ও 10 CM Measurement হলে Print Scale ছোট হবে</div>
+      <div class="sm-rule"><span class="sm-check">✓</span>Measurement না পেলে ঘর ফাঁকা থাকবে</div>
+      <div class="sm-rule"><span class="sm-check">✓</span>Print Layout, Logo ও Design অক্ষত থাকবে</div>
+    </div>
+  </div>
+  <div class="sm-panel">
+    <div class="sm-panel-head" style="background:linear-gradient(100deg,#0c8064,#12a77b);">★ &nbsp; Key Features</div>
+    <div class="sm-features">
+      <div class="sm-feature"><span class="sm-feature-icon">✓</span>QC<br>Checking</div>
+      <div class="sm-feature"><span class="sm-feature-icon">⚡</span>Fast<br>Generation</div>
+      <div class="sm-feature"><span class="sm-feature-icon">↓</span>Easy<br>Download</div>
+      <div class="sm-feature"><span class="sm-feature-icon">♧</span>Excel<br>Automation</div>
+    </div>
+  </div>
+</div>
+<div class="sm-footer"><div>▥ &nbsp; Shipping Mark Automation Pro</div><span>Automate Your Shipping Mark Process</span><span>Made for Garment Industry</span></div>
+""", unsafe_allow_html=True)
+
 
 st.divider()
 st.caption("প্রতিদিন নতুন Order-এর Packing List (.XLS/.XLSX/.XLSM) এবং Shipping Mark Format (.XLSX) Upload করলেই তৈরি হবে। Destination sheet-এর নামের extra space, slash, hyphen এবং AU prefix উপেক্ষা হবে; Carton range-এ 001 / 1 / 1.0 numeric text গ্রহণযোগ্য এবং output carton number-এ leading zero বাদ যাবে; Format-এর numbered sheet থেকে Destination + Style অনুযায়ী layout এবং Blister Qty অনুযায়ী Measurement নেওয়া হবে।")
