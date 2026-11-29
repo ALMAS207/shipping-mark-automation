@@ -10,7 +10,89 @@ from openpyxl import load_workbook
 from openpyxl.drawing.image import Image as XLImage
 from openpyxl.styles import Font, PatternFill, Alignment
 
-st.set_page_config(page_title="Shipping Mark Automation Pro", page_icon="📦", layout="centered")
+st.set_page_config(page_title="Shipping Mark Automation Pro", page_icon="📦", layout="wide")
+
+# Visual-only styling: does not change Excel generation or print-layout logic.
+st.markdown("""
+<style>
+:root {
+    --sm-blue: #2563eb;
+    --sm-blue-dark: #1d4ed8;
+    --sm-border: rgba(148, 163, 184, .28);
+}
+.stApp {
+    background:
+        radial-gradient(ellipse at 12% 0%, rgba(37, 99, 235, .13), transparent 34%),
+        radial-gradient(ellipse at 90% 8%, rgba(14, 165, 233, .10), transparent 30%);
+}
+.block-container {
+    max-width: 1080px;
+    padding-top: 2.2rem;
+    padding-bottom: 3rem;
+}
+h1 {
+    font-weight: 800 !important;
+    letter-spacing: -.035em;
+    padding-bottom: .35rem;
+}
+h2, h3 { font-weight: 750 !important; }
+[data-testid="stCaptionContainer"] {
+    opacity: .78;
+    letter-spacing: .02em;
+}
+[data-testid="stAlert"] {
+    border: 1px solid var(--sm-border);
+    border-radius: 14px;
+}
+[data-testid="stFileUploader"] section {
+    border: 1.5px dashed rgba(59, 130, 246, .65);
+    border-radius: 16px;
+    background: rgba(37, 99, 235, .055);
+    padding: 1rem;
+    transition: border-color .18s ease, background .18s ease;
+}
+[data-testid="stFileUploader"] section:hover {
+    border-color: var(--sm-blue);
+    background: rgba(37, 99, 235, .10);
+}
+[data-testid="stFileUploader"] button,
+.stDownloadButton button {
+    border-radius: 10px !important;
+    font-weight: 650 !important;
+}
+.stButton > button[kind="primary"] {
+    min-height: 3.1rem;
+    border: 0;
+    border-radius: 12px;
+    background: linear-gradient(110deg, #2563eb, #0ea5e9);
+    color: white;
+    font-weight: 750;
+    box-shadow: 0 8px 22px rgba(37, 99, 235, .22);
+    transition: transform .15s ease, box-shadow .15s ease;
+}
+.stButton > button[kind="primary"]:hover {
+    transform: translateY(-1px);
+    box-shadow: 0 11px 26px rgba(37, 99, 235, .30);
+}
+.stDownloadButton button {
+    min-height: 2.8rem;
+    border: 0;
+    background: linear-gradient(110deg, #059669, #10b981);
+    color: white;
+    font-weight: 750;
+}
+[data-testid="stExpander"] {
+    border: 1px solid var(--sm-border);
+    border-radius: 14px;
+    overflow: hidden;
+}
+hr { opacity: .35; margin: 1.8rem 0 !important; }
+@media (max-width: 700px) {
+    .block-container { padding: 1.2rem 1rem 2rem; }
+    h1 { font-size: 1.8rem !important; }
+}
+</style>
+""", unsafe_allow_html=True)
 
 DESTINATIONS = {
     "SYDNEY": "AU/SYDNEY",
