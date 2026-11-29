@@ -17,6 +17,7 @@ DESTINATIONS = {
     "MELBOURNE": "AU/MELBOURNE",
     "BRISBANE": "AU/BRISBANE",
     "PERTH": "AU/PERTH",
+    "AUCKLAND": "NZ/AUCKLAND",
 }
 
 def text(v):
@@ -86,9 +87,11 @@ def read_sheets(upload):
         matches = []
         for destination in DESTINATIONS:
             dest_key = norm_sheet_name(destination)
-            # Accept SYDNEY, SYDNEY<spaces>, AU SYDNEY, AU/SYDNEY, etc.
+            # Accept destination-only names and country-prefixed names:
+            # AU SYDNEY / AU-SYDNEY / AU/SYDNEY and NZ AUCKLAND / NZ-AUCKLAND / NZ/AUCKLAND.
             prefix = normalized[:-len(dest_key)] if normalized.endswith(dest_key) else None
-            if prefix in ("", "AU", "AUS"):
+            allowed_prefixes = ("", "NZ", "NZL") if destination == "AUCKLAND" else ("", "AU", "AUS")
+            if prefix in allowed_prefixes:
                 matches.append(destination)
         if len(matches) > 1:
             raise ValueError(f"Sheet name '{sheet_title}' একাধিক Destination-এর সঙ্গে মিলে যাচ্ছে।")
@@ -116,7 +119,7 @@ def read_sheets(upload):
     else:
         raise ValueError("Packing List অবশ্যই .xls, .xlsx অথবা .xlsm হতে হবে।")
     if not result:
-        raise ValueError("SYDNEY / MELBOURNE / BRISBANE / PERTH নামে কোনো Destination Sheet পাওয়া যায়নি।")
+        raise ValueError("SYDNEY / MELBOURNE / BRISBANE / PERTH / NZ AUCKLAND নামে কোনো Destination Sheet পাওয়া যায়নি।")
     return result
 
 def get_cell(rows, r, c):
@@ -356,6 +359,16 @@ def make_output(template_upload, records, qc_rows):
                 return dest
         return ""
 
+    def is_destination_master_title(title, dest):
+        title_key = norm_key(title)
+        accepted_names = {
+            norm_key(dest),
+            norm_key(DESTINATIONS[dest]),
+            norm_key(" ".join(DESTINATIONS[dest].split("/"))),
+            norm_key("AU " + dest),  # Keep compatibility with existing AU master sheets.
+        }
+        return "MASTER" in title_key or title_key in accepted_names
+
     def labelled_value(sheet, label):
         wanted = norm_key(label)
         for row in sheet.iter_rows():
@@ -430,13 +443,12 @@ def make_output(template_upload, records, qc_rows):
         if dest:
             current_base = destination_bases.get(dest)
             title_key = norm_key(candidate.title)
-            is_master_layout = ("MASTER" in title_key or title_key == norm_key("AU " + dest))
+            is_master_layout = is_destination_master_title(candidate.title, dest)
             current_is_master = (current_base is not None and
-                ("MASTER" in norm_key(current_base.title) or
-                 norm_key(current_base.title) == norm_key("AU " + dest)))
+                is_destination_master_title(current_base.title, dest))
             if current_base is None or (is_master_layout and not current_is_master):
                 destination_bases[dest] = candidate
-        if "MASTER" in norm_key(candidate.title) and dest:
+        if dest and is_destination_master_title(candidate.title, dest):
             master_sheets.append(candidate)
         if not dest or not style_key:
             continue
@@ -554,14 +566,15 @@ def make_output(template_upload, records, qc_rows):
         measurement = measurement or ""
 
         sh = wb.copy_worksheet(master)
-        sh.title = f"{dest[:3]}-{int(rec['carton']):03d}"[:31]
+        sheet_prefix = "NZ" if dest == "AUCKLAND" else dest[:3]
+        sh.title = f"{sheet_prefix}-{int(rec['carton']):03d}"[:31]
         # Populate values beside their labels so varied customer layouts are supported.
         # Destination is often a standalone cell (e.g. B3) rather than a fixed B2.
         dest_written = False
         for row in sh.iter_rows():
             for cell in row:
                 if destination_key(cell.value):
-                    cell.value = "AU/" + dest
+                    cell.value = DESTINATIONS[dest]
                     dest_written = True
                     break
             if dest_written:
@@ -712,7 +725,7 @@ def get_format_styles(upload):
 
 st.title("📦 Shipping Mark Automation Pro")
 st.caption("Online Web Version • বাংলা / English • Build 2026.11.18.8")
-st.info("একসঙ্গে একাধিক Style-এর আলাদা Packing List ও আলাদা Shipping Mark Format Upload করুন। Software শুধু Style No. মিলিয়ে pair করবে; Packing List ও Format-এর Order No. আলাদা হলেও Format reject করবে না। Output-এ Packing List-এর Order No. বসবে এবং QC REPORT-এ এই নিয়ম দেখাবে। প্রতিটি Style-এর Excel একটি ZIP ফাইলে দেবে। Carton range-এ 001 / 1 / 1.0 এবং cell-এর extra space থাকলেও চিনবে; Colour/Keycode/Size-এর বাইরের space স্বয়ংক্রিয়ভাবে পরিষ্কার করবে। Auto-fix করা বিষয় QC REPORT-এ লিখবে। Sheet name-এ SYDNEY, AU SYDNEY বা extra space থাকলেও চিনবে। Carton সংখ্যা fixed নয়—Packing List-এর range থেকে যত Carton পাওয়া যাবে তত Label তৈরি হবে। Summary count থাকলে তার সঙ্গে মিলিয়ে দেখা হবে; অমিল হলে readable carton ranges generate হবে এবং QC REPORT-এ REVIEW warning দেখাবে। AU Destination Master Sheet-ও output-এ থাকবে। নতুন Style-এর আলাদা numbered sheet না থাকলেও একই Destination-এর Master Layout ব্যবহার করে Shipping Mark তৈরি হবে; QC REPORT-এ fallback sheet-এর নাম থাকবে। Measurement Format-এ প্রথমে Carton No. + Style + Issue Qty + Blister Qty একই Destination-এ মিলবে; না পেলে Sydney/Brisbane/Perth-সহ অন্য Destination sheet-এ একই Carton ও Qty খুঁজবে। কোনো exact/unique mapping না থাকলে Measurement ফাঁকা থাকবে; Generate চলবে।")
+st.info("একসঙ্গে একাধিক Style-এর আলাদা Packing List ও আলাদা Shipping Mark Format Upload করুন। Software শুধু Style No. মিলিয়ে pair করবে; Packing List ও Format-এর Order No. আলাদা হলেও Format reject করবে না। Output-এ Packing List-এর Order No. বসবে এবং QC REPORT-এ এই নিয়ম দেখাবে। প্রতিটি Style-এর Excel একটি ZIP ফাইলে দেবে। Carton range-এ 001 / 1 / 1.0 এবং cell-এর extra space থাকলেও চিনবে; Colour/Keycode/Size-এর বাইরের space স্বয়ংক্রিয়ভাবে পরিষ্কার করবে। Auto-fix করা বিষয় QC REPORT-এ লিখবে। Sheet name-এ SYDNEY, AU SYDNEY, NZ AUCKLAND বা extra space থাকলেও চিনবে। Carton সংখ্যা fixed নয়—Packing List-এর range থেকে যত Carton পাওয়া যাবে তত Label তৈরি হবে। Summary count থাকলে তার সঙ্গে মিলিয়ে দেখা হবে; অমিল হলে readable carton ranges generate হবে এবং QC REPORT-এ REVIEW warning দেখাবে। AU ও NZ Destination Master Sheet-ও output-এ থাকবে। নতুন Style-এর আলাদা numbered sheet না থাকলেও একই Destination-এর Master Layout ব্যবহার করে Shipping Mark তৈরি হবে; QC REPORT-এ fallback sheet-এর নাম থাকবে। Measurement Format-এ প্রথমে Carton No. + Style + Issue Qty + Blister Qty একই Destination-এ মিলবে; না পেলে Sydney/Brisbane/Perth-সহ অন্য Destination sheet-এ একই Carton ও Qty খুঁজবে। কোনো exact/unique mapping না থাকলে Measurement ফাঁকা থাকবে; Generate চলবে।")
 packing_files = st.file_uploader(
     "১. Packing List Excel — প্রতিটি Style-এর জন্য আলাদা ফাইল (একসঙ্গে ১০–২০টি)",
     type=["xls", "xlsx", "xlsm"], accept_multiple_files=True
@@ -786,12 +799,12 @@ if st.button("🚀 সব Style-এর Shipping Mark তৈরি করুন",
 
 st.divider()
 st.caption("প্রতিদিন নতুন Order-এর Packing List (.XLS/.XLSX/.XLSM) এবং Shipping Mark Format (.XLSX) Upload করলেই তৈরি হবে। Destination sheet-এর নামের extra space, slash, hyphen এবং AU prefix উপেক্ষা হবে; Carton range-এ 001 / 1 / 1.0 numeric text গ্রহণযোগ্য এবং output carton number-এ leading zero বাদ যাবে; Format-এর numbered sheet থেকে Destination + Style অনুযায়ী layout এবং Blister Qty অনুযায়ী Measurement নেওয়া হবে।")
-st.caption("AU SYDNEY master sheet-সহ Format-এর সব প্রাসঙ্গিক Destination Master Sheet output-এ রাখা হবে; Carton label-গুলো Master Layout থেকে তৈরি হবে।")
+st.caption("AU SYDNEY এবং NZ AUCKLAND master sheet-সহ Format-এর সব প্রাসঙ্গিক Destination Master Sheet output-এ রাখা হবে; Carton label-গুলো Master Layout থেকে তৈরি হবে।")
 
 with st.expander("Software-এর নিয়ম / Automatic Column Mapping", expanded=True):
     st.markdown("""
     - Packing List ও Format-এর Order No. আলাদা হলেও সমস্যা নেই; pair হবে Style No. দিয়ে এবং output-এ Packing List-এর Order No. বসবে
-    - Destination Sheet: SYDNEY, MELBOURNE, BRISBANE, PERTH; extra space, slash, hyphen এবং AU prefix থাকলেও চিনবে
+    - Destination Sheet: SYDNEY, MELBOURNE, BRISBANE, PERTH এবং NZ/AUCKLAND; extra space, slash, hyphen ও country prefix থাকলেও চিনবে
     - Carton Range: Column A–B, Row 44 থেকে; 001 / 1 / 1.0 numeric text গ্রহণযোগ্য, output-এ leading zero বাদ যাবে
     - Colour: Column G | Keycode: Column I | Size: Column J
     - QTY ISSUE PACK ও QTY SHIPPER PACK Packing List-এর header থেকে শনাক্ত হবে
