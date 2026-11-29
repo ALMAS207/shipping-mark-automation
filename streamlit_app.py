@@ -12,84 +12,112 @@ from openpyxl.styles import Font, PatternFill, Alignment
 
 st.set_page_config(page_title="Shipping Mark Automation Pro", page_icon="📦", layout="wide")
 
-# Visual-only styling: does not change Excel generation or print-layout logic.
+# Visual-only styling: presentation changes only; Excel and print generation remain untouched.
 st.markdown("""
 <style>
 :root {
-    --sm-blue: #2563eb;
-    --sm-blue-dark: #1d4ed8;
-    --sm-border: rgba(148, 163, 184, .28);
+    --sm-ink: #172554;
+    --sm-muted: #64748b;
+    --sm-blue: #1d4ed8;
+    --sm-line: #dbe4f0;
 }
-.stApp {
-    background:
-        radial-gradient(ellipse at 12% 0%, rgba(37, 99, 235, .13), transparent 34%),
-        radial-gradient(ellipse at 90% 8%, rgba(14, 165, 233, .10), transparent 30%);
+.stApp, [data-testid="stAppViewContainer"] {
+    background: #f3f6fb !important;
+    color: var(--sm-ink) !important;
 }
-.block-container {
-    max-width: 1080px;
-    padding-top: 2.2rem;
-    padding-bottom: 3rem;
+[data-testid="stHeader"] { background: rgba(243, 246, 251, .92) !important; }
+[data-testid="stMainBlockContainer"], .block-container {
+    max-width: 1160px !important;
+    padding: 2rem 2rem 3rem !important;
+    margin: 0 auto !important;
+}
+[data-testid="stMain"] { background: transparent !important; }
+h1, h2, h3, p, label, [data-testid="stMarkdownContainer"] {
+    color: var(--sm-ink);
 }
 h1 {
-    font-weight: 800 !important;
-    letter-spacing: -.035em;
-    padding-bottom: .35rem;
+    font-size: clamp(2rem, 3vw, 2.65rem) !important;
+    font-weight: 850 !important;
+    letter-spacing: -.045em;
+    text-align: center;
+    margin-bottom: .15rem !important;
 }
-h2, h3 { font-weight: 750 !important; }
 [data-testid="stCaptionContainer"] {
-    opacity: .78;
-    letter-spacing: .02em;
+    color: var(--sm-muted) !important;
+    text-align: center;
+    font-size: .88rem;
+    letter-spacing: .025em;
 }
 [data-testid="stAlert"] {
-    border: 1px solid var(--sm-border);
-    border-radius: 14px;
+    background: #ffffff !important;
+    border: 1px solid var(--sm-line) !important;
+    border-left: 4px solid #3b82f6 !important;
+    border-radius: 14px !important;
+    box-shadow: 0 5px 18px rgba(15, 23, 42, .045);
+    padding: 1rem 1.15rem !important;
+}
+[data-testid="stFileUploader"] {
+    background: #ffffff;
+    border: 1px solid var(--sm-line);
+    border-radius: 16px;
+    padding: 1rem 1.1rem .7rem;
+    box-shadow: 0 5px 18px rgba(15, 23, 42, .045);
 }
 [data-testid="stFileUploader"] section {
-    border: 1.5px dashed rgba(59, 130, 246, .65);
-    border-radius: 16px;
-    background: rgba(37, 99, 235, .055);
-    padding: 1rem;
+    border: 1.5px dashed #93b4ef !important;
+    border-radius: 12px !important;
+    background: #f6f9ff !important;
+    padding: .8rem !important;
     transition: border-color .18s ease, background .18s ease;
 }
 [data-testid="stFileUploader"] section:hover {
-    border-color: var(--sm-blue);
-    background: rgba(37, 99, 235, .10);
+    border-color: var(--sm-blue) !important;
+    background: #eef4ff !important;
 }
-[data-testid="stFileUploader"] button,
-.stDownloadButton button {
-    border-radius: 10px !important;
-    font-weight: 650 !important;
+[data-testid="stFileUploader"] button {
+    border-radius: 9px !important;
+    font-weight: 700 !important;
 }
 .stButton > button[kind="primary"] {
-    min-height: 3.1rem;
-    border: 0;
-    border-radius: 12px;
-    background: linear-gradient(110deg, #2563eb, #0ea5e9);
-    color: white;
-    font-weight: 750;
-    box-shadow: 0 8px 22px rgba(37, 99, 235, .22);
+    min-height: 3.35rem;
+    border: 0 !important;
+    border-radius: 12px !important;
+    background: linear-gradient(105deg, #1d4ed8, #0284c7) !important;
+    color: #ffffff !important;
+    font-size: 1rem !important;
+    font-weight: 800 !important;
+    box-shadow: 0 9px 22px rgba(29, 78, 216, .20);
     transition: transform .15s ease, box-shadow .15s ease;
 }
 .stButton > button[kind="primary"]:hover {
     transform: translateY(-1px);
-    box-shadow: 0 11px 26px rgba(37, 99, 235, .30);
+    box-shadow: 0 12px 26px rgba(29, 78, 216, .28);
 }
 .stDownloadButton button {
-    min-height: 2.8rem;
-    border: 0;
-    background: linear-gradient(110deg, #059669, #10b981);
-    color: white;
-    font-weight: 750;
+    min-height: 3rem;
+    border: 0 !important;
+    border-radius: 11px !important;
+    background: linear-gradient(105deg, #047857, #059669) !important;
+    color: #ffffff !important;
+    font-weight: 800 !important;
 }
 [data-testid="stExpander"] {
-    border: 1px solid var(--sm-border);
-    border-radius: 14px;
+    background: #ffffff !important;
+    border: 1px solid var(--sm-line) !important;
+    border-radius: 14px !important;
     overflow: hidden;
+    box-shadow: 0 4px 14px rgba(15, 23, 42, .035);
 }
-hr { opacity: .35; margin: 1.8rem 0 !important; }
-@media (max-width: 700px) {
-    .block-container { padding: 1.2rem 1rem 2rem; }
-    h1 { font-size: 1.8rem !important; }
+[data-testid="stExpander"] summary { color: var(--sm-ink) !important; font-weight: 700; }
+[data-testid="stVerticalBlock"] > [data-testid="stHorizontalBlock"] {
+    gap: 1.1rem;
+}
+hr { border-color: var(--sm-line) !important; margin: 1.8rem 0 !important; }
+@media (max-width: 760px) {
+    [data-testid="stMainBlockContainer"], .block-container {
+        padding: 1.2rem 1rem 2rem !important;
+    }
+    h1 { font-size: 1.75rem !important; }
 }
 </style>
 """, unsafe_allow_html=True)
@@ -870,15 +898,30 @@ def get_format_styles(upload):
 
 st.title("📦 Shipping Mark Automation Pro")
 st.caption("Online Web Version • বাংলা / English • Build 2026.11.29.1")
-st.info("একসঙ্গে একাধিক Style-এর আলাদা Packing List ও আলাদা Shipping Mark Format Upload করুন। Software শুধু Style No. মিলিয়ে pair করবে; Packing List ও Format-এর Order No. আলাদা হলেও Format reject করবে না। Output-এ Packing List-এর Order No. বসবে এবং QC REPORT-এ এই নিয়ম দেখাবে। প্রতিটি Style-এর Excel একটি ZIP ফাইলে দেবে। Carton range-এ 001 / 1 / 1.0 এবং cell-এর extra space থাকলেও চিনবে; Colour/Keycode/Size-এর বাইরের space স্বয়ংক্রিয়ভাবে পরিষ্কার করবে। Auto-fix করা বিষয় QC REPORT-এ লিখবে। Sheet name-এ SYDNEY, AU SYDNEY, NZ AUCKLAND বা extra space থাকলেও চিনবে। Carton সংখ্যা fixed নয়—Packing List-এর range থেকে যত Carton পাওয়া যাবে তত Label তৈরি হবে। Summary count থাকলে তার সঙ্গে মিলিয়ে দেখা হবে; অমিল হলে readable carton ranges generate হবে এবং QC REPORT-এ REVIEW warning দেখাবে। AU ও NZ Destination Master Sheet-ও output-এ থাকবে। নতুন Style-এর আলাদা numbered sheet না থাকলেও একই Destination-এর Master Layout ব্যবহার করে Shipping Mark তৈরি হবে; QC REPORT-এ fallback sheet-এর নাম থাকবে। Measurement Format-এ প্রথমে Carton No. + Style + Issue Qty + Blister Qty একই Destination-এ মিলবে; শুধু Dimension-এর শেষ মাপ 10 CM বা 13 CM হলে Shipping Mark 10% ছোট print scale-এ হবে, অন্য সব Measurement-এর print scale অপরিবর্তিত থাকবে; না পেলে Sydney/Brisbane/Perth-সহ অন্য Destination sheet-এ একই Carton ও Qty খুঁজবে। কোনো exact/unique mapping না থাকলে Measurement ফাঁকা থাকবে; Generate চলবে।")
-packing_files = st.file_uploader(
-    "১. Packing List Excel — প্রতিটি Style-এর জন্য আলাদা ফাইল (একসঙ্গে ১০–২০টি)",
-    type=["xls", "xlsx", "xlsm"], accept_multiple_files=True
-)
-format_files = st.file_uploader(
-    "২. Shipping Mark Format Excel — প্রতিটি Style-এর জন্য আলাদা ফাইল",
-    type=["xlsx"], accept_multiple_files=True
-)
+st.markdown("""
+<div style="text-align:center; margin: .2rem auto 1.4rem; max-width:760px;">
+  <div style="display:inline-block; padding:.38rem .9rem; border-radius:999px; background:#e7efff; color:#1d4ed8; font-size:.78rem; font-weight:800; letter-spacing:.08em;">SMART EXCEL WORKFLOW</div>
+  <p style="font-size:1.02rem; color:#475569; margin-top:.85rem;">Packing List ও Shipping Mark Format আপলোড করুন, Style অনুযায়ী স্বয়ংক্রিয়ভাবে Shipping Mark তৈরি করুন।</p>
+</div>
+""", unsafe_allow_html=True)
+
+with st.expander("কাজের নিয়ম ও গুরুত্বপূর্ণ তথ্য", expanded=False):
+    st.markdown("একসঙ্গে একাধিক Style-এর আলাদা Packing List ও আলাদা Shipping Mark Format Upload করুন। Software শুধু Style No. মিলিয়ে pair করবে; Packing List ও Format-এর Order No. আলাদা হলেও Format reject করবে না। Output-এ Packing List-এর Order No. বসবে এবং QC REPORT-এ এই নিয়ম দেখাবে। প্রতিটি Style-এর Excel একটি ZIP ফাইলে দেবে। Carton range-এ 001 / 1 / 1.0 এবং cell-এর extra space থাকলেও চিনবে; Colour/Keycode/Size-এর বাইরের space স্বয়ংক্রিয়ভাবে পরিষ্কার করবে। Auto-fix করা বিষয় QC REPORT-এ লিখবে। Sheet name-এ SYDNEY, AU SYDNEY, NZ AUCKLAND বা extra space থাকলেও চিনবে। Carton সংখ্যা fixed নয়—Packing List-এর range থেকে যত Carton পাওয়া যাবে তত Label তৈরি হবে। Summary count থাকলে তার সঙ্গে মিলিয়ে দেখা হবে; অমিল হলে readable carton ranges generate হবে এবং QC REPORT-এ REVIEW warning দেখাবে। AU ও NZ Destination Master Sheet-ও output-এ থাকবে। নতুন Style-এর আলাদা numbered sheet না থাকলেও একই Destination-এর Master Layout ব্যবহার করে Shipping Mark তৈরি হবে; QC REPORT-এ fallback sheet-এর নাম থাকবে। Measurement Format-এ প্রথমে Carton No. + Style + Issue Qty + Blister Qty একই Destination-এ মিলবে; শুধু Dimension-এর শেষ মাপ 10 CM বা 13 CM হলে Shipping Mark 10% ছোট print scale-এ হবে, অন্য সব Measurement-এর print scale অপরিবর্তিত থাকবে; না পেলে Sydney/Brisbane/Perth-সহ অন্য Destination sheet-এ একই Carton ও Qty খুঁজবে। কোনো exact/unique mapping না থাকলে Measurement ফাঁকা থাকবে; Generate চলবে।")
+
+upload_col1, upload_col2 = st.columns(2, gap="large")
+with upload_col1:
+    packing_files = st.file_uploader(
+        "১. Packing List Excel",
+        type=["xls", "xlsx", "xlsm"], accept_multiple_files=True,
+        help="প্রতিটি Style-এর জন্য আলাদা Packing List Upload করুন। একসঙ্গে একাধিক ফাইল দেওয়া যাবে।"
+    )
+with upload_col2:
+    format_files = st.file_uploader(
+        "২. Shipping Mark Format Excel",
+        type=["xlsx"], accept_multiple_files=True,
+        help="প্রতিটি Style-এর জন্য matching Shipping Mark Format Upload করুন।"
+    )
+
 
 if st.button("🚀 সব Style-এর Shipping Mark তৈরি করুন", type="primary", use_container_width=True):
     if not packing_files or not format_files:
