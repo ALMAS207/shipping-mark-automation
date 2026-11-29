@@ -62,6 +62,13 @@ def units(v):
     except Exception:
         return f"{s} UNITS"
 
+def is_small_print_measurement(value):
+    """Only 10 CM and 13 CM carton dimensions use a slightly reduced print scale."""
+    normalized = clean_measurement(value).upper().replace(" ", "")
+    match = re.search(r"X(\\d+(?:\\.\\d+)?)CM$", normalized)
+    return bool(match and float(match.group(1)) in (10.0, 13.0))
+
+
 def clean_measurement(value):
     s = text(value).upper().replace("×", "X").replace("*", "X")
     s = re.sub(r"(?i)(?<![A-Z])(?:LENGTH|WIDTH|HEIGHT|L|W|H)\s*", "", s)
@@ -623,6 +630,12 @@ def make_output(template_upload, records, qc_rows):
         sh.page_margins = deepcopy(master.page_margins)
         sh.print_options = deepcopy(master.print_options)
         sh.print_area = master.print_area
+        # Keep the original print layout/settings. Only labels whose final
+        # carton dimension is 10 CM or 13 CM print 10% smaller.
+        if is_small_print_measurement(measurement):
+            original_scale = master.page_setup.scale
+            if original_scale:
+                sh.page_setup.scale = max(10, round(original_scale * 0.90))
         sh.row_breaks = deepcopy(master.row_breaks)
         sh.col_breaks = deepcopy(master.col_breaks)
         put_images(sh, key)
@@ -774,8 +787,8 @@ def get_format_styles(upload):
     return next(iter(styles))
 
 st.title("📦 Shipping Mark Automation Pro")
-st.caption("Online Web Version • বাংলা / English • Build 2026.11.18.8")
-st.info("একসঙ্গে একাধিক Style-এর আলাদা Packing List ও আলাদা Shipping Mark Format Upload করুন। Software শুধু Style No. মিলিয়ে pair করবে; Packing List ও Format-এর Order No. আলাদা হলেও Format reject করবে না। Output-এ Packing List-এর Order No. বসবে এবং QC REPORT-এ এই নিয়ম দেখাবে। প্রতিটি Style-এর Excel একটি ZIP ফাইলে দেবে। Carton range-এ 001 / 1 / 1.0 এবং cell-এর extra space থাকলেও চিনবে; Colour/Keycode/Size-এর বাইরের space স্বয়ংক্রিয়ভাবে পরিষ্কার করবে। Auto-fix করা বিষয় QC REPORT-এ লিখবে। Sheet name-এ SYDNEY, AU SYDNEY, NZ AUCKLAND বা extra space থাকলেও চিনবে। Carton সংখ্যা fixed নয়—Packing List-এর range থেকে যত Carton পাওয়া যাবে তত Label তৈরি হবে। Summary count থাকলে তার সঙ্গে মিলিয়ে দেখা হবে; অমিল হলে readable carton ranges generate হবে এবং QC REPORT-এ REVIEW warning দেখাবে। AU ও NZ Destination Master Sheet-ও output-এ থাকবে। নতুন Style-এর আলাদা numbered sheet না থাকলেও একই Destination-এর Master Layout ব্যবহার করে Shipping Mark তৈরি হবে; QC REPORT-এ fallback sheet-এর নাম থাকবে। Measurement Format-এ প্রথমে Carton No. + Style + Issue Qty + Blister Qty একই Destination-এ মিলবে; না পেলে Sydney/Brisbane/Perth-সহ অন্য Destination sheet-এ একই Carton ও Qty খুঁজবে। কোনো exact/unique mapping না থাকলে Measurement ফাঁকা থাকবে; Generate চলবে।")
+st.caption("Online Web Version • বাংলা / English • Build 2026.11.29.1")
+st.info("একসঙ্গে একাধিক Style-এর আলাদা Packing List ও আলাদা Shipping Mark Format Upload করুন। Software শুধু Style No. মিলিয়ে pair করবে; Packing List ও Format-এর Order No. আলাদা হলেও Format reject করবে না। Output-এ Packing List-এর Order No. বসবে এবং QC REPORT-এ এই নিয়ম দেখাবে। প্রতিটি Style-এর Excel একটি ZIP ফাইলে দেবে। Carton range-এ 001 / 1 / 1.0 এবং cell-এর extra space থাকলেও চিনবে; Colour/Keycode/Size-এর বাইরের space স্বয়ংক্রিয়ভাবে পরিষ্কার করবে। Auto-fix করা বিষয় QC REPORT-এ লিখবে। Sheet name-এ SYDNEY, AU SYDNEY, NZ AUCKLAND বা extra space থাকলেও চিনবে। Carton সংখ্যা fixed নয়—Packing List-এর range থেকে যত Carton পাওয়া যাবে তত Label তৈরি হবে। Summary count থাকলে তার সঙ্গে মিলিয়ে দেখা হবে; অমিল হলে readable carton ranges generate হবে এবং QC REPORT-এ REVIEW warning দেখাবে। AU ও NZ Destination Master Sheet-ও output-এ থাকবে। নতুন Style-এর আলাদা numbered sheet না থাকলেও একই Destination-এর Master Layout ব্যবহার করে Shipping Mark তৈরি হবে; QC REPORT-এ fallback sheet-এর নাম থাকবে। Measurement Format-এ প্রথমে Carton No. + Style + Issue Qty + Blister Qty একই Destination-এ মিলবে; শুধু Dimension-এর শেষ মাপ 10 CM বা 13 CM হলে Shipping Mark 10% ছোট print scale-এ হবে, অন্য সব Measurement-এর print scale অপরিবর্তিত থাকবে; না পেলে Sydney/Brisbane/Perth-সহ অন্য Destination sheet-এ একই Carton ও Qty খুঁজবে। কোনো exact/unique mapping না থাকলে Measurement ফাঁকা থাকবে; Generate চলবে।")
 packing_files = st.file_uploader(
     "১. Packing List Excel — প্রতিটি Style-এর জন্য আলাদা ফাইল (একসঙ্গে ১০–২০টি)",
     type=["xls", "xlsx", "xlsm"], accept_multiple_files=True
@@ -866,5 +879,6 @@ with st.expander("Software-এর নিয়ম / Automatic Column Mapping", expa
     - Carton Number 001 / 1 / 1.0, leading/trailing spaces স্বয়ংক্রিয়ভাবে normalize হবে; auto-fix QC REPORT-এ log হবে
     - Critical missing data, invalid range, duplicate carton বা carton summary mismatch থাকলে ভুল Label না বানিয়ে Generate বন্ধ হবে
     - Measurement Format-এ যেভাবে দেওয়া আছে সেভাবেই রাখা হবে; L/W/H label থাকলে শুধু dimension value পরিষ্কার করে দেখানো হবে
-    - Shipping Mark Format-এর Hanger Logo-এর size ও position অপরিবর্তিত থাকবে
+    - শুধু Dimension-এর শেষ মাপ 10 CM বা 13 CM হলে ওই Shipping Mark-এর print scale 10% কমবে; অন্য Measurement-এর scale, মূল print area, page setup এবং layout অপরিবর্তিত থাকবে
+    - Shipping Mark Format-এর Hanger Logo-এর অবস্থান ও অনুপাত অপরিবর্তিত থাকবে
     """)
