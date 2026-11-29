@@ -65,7 +65,7 @@ def units(v):
 def is_small_print_measurement(value):
     """Only 10 CM and 13 CM carton dimensions use a slightly reduced print scale."""
     normalized = clean_measurement(value).upper().replace(" ", "")
-    match = re.search(r"X(\\d+(?:\\.\\d+)?)CM$", normalized)
+    match = re.search(r"X(\d+(?:\.\d+)?)CM$", normalized)
     return bool(match and float(match.group(1)) in (10.0, 13.0))
 
 
