@@ -663,6 +663,37 @@ def make_output(template_upload, records, qc_rows):
     report.append(["Master Sheet", "ঠিক আছে", f"মূল Destination Master Sheet রাখা হয়েছে: {len(master_sheets)}টি।"])
     report.append(["কার্টন মাপের দ্বন্দ্ব", "ঠিক আছে", "ব্যবহৃত Destination / Style / Qty অনুযায়ী পরস্পরবিরোধী মাপ পাওয়া যায়নি।"])
     report.append(["হ্যাঙ্গার লোগো ও প্রিন্ট বিন্যাস", "ঠিক আছে", "মূল Format-এর লোগোর আকার, অবস্থান এবং Print Settings অপরিবর্তিত রাখা হয়েছে।"])
+    # Verify every required Shipping Mark field label exists in the selected template.
+    required_fields_bn = [
+        ("DEPT. NO.", "বিভাগ নম্বর"),
+        ("ORDER NO.", "অর্ডার নম্বর"),
+        ("KEYCODE NO.", "কী-কোড নম্বর"),
+        ("STYLE NO.", "স্টাইল নম্বর"),
+        ("DESCRIPTION", "বিবরণ"),
+        ("QTY ISSUE PACK", "ইস্যু প্যাকের পরিমাণ"),
+        ("QTY SHIPPER PACK", "শিপার প্যাকের পরিমাণ"),
+        ("COLOUR", "রঙ"),
+        ("SIZE", "সাইজ"),
+        ("GROSS WEIGHT", "মোট ওজন"),
+        ("DIMENSION", "কার্টনের মাপ"),
+        ("MADE IN BANGLADESH", "বাংলাদেশে তৈরি"),
+        ("CARTON NO.", "কার্টন নম্বর"),
+    ]
+    missing_field_names = []
+    for field_en, field_bn in required_fields_bn:
+        exists = labelled_cell(master, field_en) is not None
+        if not exists:
+            missing_field_names.append(field_en)
+        report.append([
+            f"ফরম্যাটের ঘর: {field_bn}",
+            "ঠিক আছে" if exists else "আবার পরীক্ষা করুন",
+            f"{field_en} — " + ("মূল Format-এ পাওয়া গেছে।" if exists else "মূল Format-এ পাওয়া যায়নি; Format পরীক্ষা করুন।")
+        ])
+    report.append([
+        "সব প্রয়োজনীয় ঘর",
+        "ঠিক আছে" if not missing_field_names else "আবার পরীক্ষা করুন",
+        "১৩টি নির্ধারিত ঘরের সবগুলো মূল Format-এ আছে।" if not missing_field_names else "যে ঘরগুলো পাওয়া যায়নি: " + ", ".join(missing_field_names)
+    ])
     for cell in report[1]:
         cell.font = Font(bold=True, color="FFFFFF")
         cell.fill = PatternFill("solid", fgColor="1F4E78")
