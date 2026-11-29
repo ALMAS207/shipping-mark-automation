@@ -610,11 +610,11 @@ def make_output(template_upload, records, qc_rows):
             if of_cell is not None:
                 serial_cell = sh.cell(of_cell.row, of_cell.column - 1)
                 denominator_cell = sh.cell(of_cell.row, of_cell.column + 1)
-                serial_cell.value = int(rec["carton"])
+                serial_cell.value = f"{int(rec['carton']):02d}"
                 denominator_cell.value = total
             else:
                 # Fallback for formats without a literal OF separator.
-                write_label(sh, "CARTON NO.", str(int(rec["carton"])))
+                write_label(sh, "CARTON NO.", f"{int(rec['carton']):02d}")
 
         # Retain the original template's print settings and image dimensions/anchors.
         sh.sheet_view.showGridLines = master.sheet_view.showGridLines
