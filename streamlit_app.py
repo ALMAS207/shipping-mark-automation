@@ -631,27 +631,38 @@ def make_output(template_upload, records, qc_rows):
     # Preserve AU <DESTINATION> master sheet(s) at the beginning, followed by labels.
     wb._sheets = list(master_sheets) + generated_sheets
 
-    report = wb.create_sheet("QC REPORT")
-    report.append(["QUALITY CHECK", "RESULT", "DETAIL"])
+    report = wb.create_sheet("QC রিপোর্ট")
+    report.append(["পরীক্ষার বিষয়", "অবস্থা", "বিস্তারিত"])
+    status_bn = {"PASS": "ঠিক আছে", "REVIEW": "আবার পরীক্ষা করুন", "INFO": "তথ্য"}
     for item in qc_rows:
-        detail = (f"Packing List expected: {item['expected']} cartons; "
-                  if item["expected"] is not None else "Packing List total not found; ")
-        detail += f"Generated labels: {item['generated']}"
-        report.append([f"{item['destination']} carton count", item["status"], detail])
+        detail = (f"Packing List অনুযায়ী কার্টন: {item['expected']}টি; "
+                  if item["expected"] is not None else "Packing List-এ মোট কার্টনের সংখ্যা পাওয়া যায়নি; ")
+        detail += f"তৈরি করা লেবেল: {item['generated']}টি"
+        report.append([f"{item['destination']} — কার্টনের সংখ্যা", status_bn.get(item["status"], item["status"]), detail])
         if item.get("notes"):
-            report.append([f"{item['destination']} auto-fix log", "INFO", "; ".join(item["notes"])])
-    report.append(["Total generated labels", "PASS", str(total)])
-    report.append(["Carton No. / OF serial rule", "PASS", "Serial number cell immediately before the literal OF separator is populated from the actual CTN NO. value in the Packing List range (A:B), not the PACK NO. grouping column. OF denominator cell immediately after OF always shows the combined total of all generated cartons (e.g. 1 OF 259 through 259 OF 259). The writer locates the OF separator instead of relying on numeric-cell detection, because the template serial cell may be stored as text."])
+            notes_bn = []
+            for note in item["notes"]:
+                note = note.replace("WARNING: Packing List summary says", "সতর্কতা: Packing List-এর সারাংশে")
+                note = note.replace("cartons, but carton ranges contain", "টি কার্টন বলা হয়েছে, কিন্তু Carton Range-এ আছে")
+                note = note.replace("All readable carton ranges were generated; please verify the source list.", "পড়া সম্ভব এমন সব Carton Range থেকে লেবেল তৈরি হয়েছে; মূল Packing List আবার মিলিয়ে দেখুন।")
+                note = note.replace("Row ", "সারি ").replace("Carton Start", "কার্টন শুরুর নম্বর")
+                note = note.replace("Carton End", "কার্টন শেষের নম্বর").replace("leading zero বাদ দিয়ে", "শুরুর অতিরিক্ত শূন্য বাদ দিয়ে")
+                note = note.replace("extra Space", "অতিরিক্ত ফাঁকা জায়গা").replace("field-এর", "ঘরের")
+                note = note.replace("Colour field", "রঙের ঘর").replace("Key field", "কীকোডের ঘর").replace("Size field", "সাইজের ঘর")
+                notes_bn.append(note)
+            report.append([f"{item['destination']} — স্বয়ংক্রিয় সংশোধনের বিবরণ", "তথ্য", " | ".join(notes_bn)])
+    report.append(["মোট তৈরি করা লেবেল", "ঠিক আছে", f"{total}টি"])
+    report.append(["কার্টন নম্বর / OF সিরিয়াল", "ঠিক আছে", "Packing List-এর CTN NO. (A:B) থেকে প্রতিটি লেবেলের সিরিয়াল নেওয়া হয়েছে; PACK NO. কলাম থেকে নয়। OF-এর পরের ঘরে সব Destination মিলিয়ে মোট কার্টনের সংখ্যা বসানো হয়েছে (যেমন 1 OF 259 থেকে 259 OF 259)।"])
     packing_orders = sorted({text(rec["order"]) for rec in records if text(rec.get("order"))})
-    format_order_text = ", ".join(sorted(format_orders)) if format_orders else "not found in Format"
-    report.append(["Order No. rule", "PASS", f"Packing List Order No. used: {', '.join(packing_orders)}. Format Order No. ({format_order_text}) is reference only and is NOT used to reject/pair files. Files are paired by Style No."])
-    report.append(["Destination + Style", "PASS", "Exact style layout used when available; otherwise the same destination master/layout is reused for new styles"])
+    format_order_text = ", ".join(sorted(format_orders)) if format_orders else "Format-এ পাওয়া যায়নি"
+    report.append(["অর্ডার নম্বর", "ঠিক আছে", f"Packing List-এর Order No. ব্যবহার হয়েছে: {', '.join(packing_orders)}। Format-এর Order No. ({format_order_text}) শুধু তথ্য হিসেবে দেখা হয়েছে; ফাইল জোড়া লাগানো হয়েছে Style No. মিলিয়ে।"])
+    report.append(["Destination ও Style", "ঠিক আছে", "সম্ভব হলে নির্দিষ্ট Style-এর Layout ব্যবহার হয়েছে; না থাকলে একই Destination-এর Master/Layout ব্যবহার হয়েছে।"])
     for fallback_dest, fallback_style, fallback_sheet in style_fallbacks:
-        report.append(["New style layout fallback", "INFO", f"{fallback_dest} / {fallback_style}: '{fallback_sheet}' layout used because no exact style sheet exists"])
-    report.append(["Measurement source", "PASS", "Measurement rule is read generically from the uploaded Format workbook for any Style: exact carton number + Issue Qty + Shipper/Blister Qty is matched first in the same Destination; if absent, the same carton + quantities are searched across other Destination sheets. If no carton-specific entry exists, a unique quantity-based mapping in that Style Format is used. Style number is not hardcoded in the measurement rule. If no unique match exists, Measurement remains blank; no default dimension is inserted."])
-    report.append(["Master sheets", "PASS", f"{len(master_sheets)} original Destination Master sheet(s) retained"])
-    report.append(["Ambiguous measurement mappings", "PASS", "No conflicting dimensions for any used destination/style/quantity combination"])
-    report.append(["Hanger Logo / Print Layout", "PASS", "Original destination layout retained; logo image size, anchor/position and print settings copied from the selected template sheet"])
+        report.append(["নতুন Style-এর Layout", "তথ্য", f"{fallback_dest} / {fallback_style}: নির্দিষ্ট Style-এর Sheet না থাকায় '{fallback_sheet}' Layout ব্যবহার হয়েছে।"])
+    report.append(["কার্টন মাপের উৎস", "ঠিক আছে", "আপলোড করা Format থেকে প্রথমে একই Destination + Carton No. + Issue Qty + Shipper/Blister Qty মিলিয়ে মাপ নেওয়া হয়েছে। না মিললে অন্য Destination-এ একই Carton ও Qty খোঁজা হয়েছে; এরপর একক/নিশ্চিত Qty mapping দেখা হয়েছে। নিশ্চিত মিল না থাকলে মাপ ফাঁকা থাকবে; কোনো Default মাপ বসানো হবে না।"])
+    report.append(["Master Sheet", "ঠিক আছে", f"মূল Destination Master Sheet রাখা হয়েছে: {len(master_sheets)}টি।"])
+    report.append(["কার্টন মাপের দ্বন্দ্ব", "ঠিক আছে", "ব্যবহৃত Destination / Style / Qty অনুযায়ী পরস্পরবিরোধী মাপ পাওয়া যায়নি।"])
+    report.append(["হ্যাঙ্গার লোগো ও প্রিন্ট বিন্যাস", "ঠিক আছে", "মূল Format-এর লোগোর আকার, অবস্থান এবং Print Settings অপরিবর্তিত রাখা হয়েছে।"])
     for cell in report[1]:
         cell.font = Font(bold=True, color="FFFFFF")
         cell.fill = PatternFill("solid", fgColor="1F4E78")
