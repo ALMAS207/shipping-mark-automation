@@ -382,11 +382,19 @@ def make_output(template_upload, records, qc_rows):
 
     def labelled_cell(sheet, label):
         wanted = norm_key(label)
-        for row in sheet.iter_rows():
-            for cell in row:
-                if norm_key(cell.value) == wanted:
-                    return cell
-        return None
+        # Some Shipping Mark formats repeat field names in lookup tables
+        # (e.g. SIZE at P10) as well as in the actual label block (B11).
+        # Always prefer the left-most occurrence so values are written beside
+        # the main Shipping Mark label, not into a reference/size lookup table.
+        matches = [
+            cell
+            for row in sheet.iter_rows()
+            for cell in row
+            if norm_key(cell.value) == wanted
+        ]
+        if not matches:
+            return None
+        return min(matches, key=lambda cell: (cell.column, cell.row))
 
     def sheet_destination(sheet):
         # Destination may be in B2, B3, or another cell depending on customer format.
