@@ -1,8 +1,10 @@
-# TB International Portal Helper (প্রাথমিক সংস্করণ)
+# TB International Portal Helper (v0.2.0)
 
 এই Extension-টি পুরোনো Shipping Mark Generator থেকে আলাদা। এটি শুধু নতুন branch-এর `tb_portal_extension/` ফোল্ডারে রাখা হয়েছে।
 
 ## বর্তমান সুবিধা (v0.2.0)
+- পেজে দৃশ্যমান plain text হিসেবে থাকা ১৩-সংখ্যার EAN-13 নম্বর শনাক্ত করে এবং checksum যাচাই করে।
+- EAN-এর আশেপাশের দৃশ্যমান Model, Colour ও Size থাকলে সম্ভাব্য context হিসেবে দেখায়; এটি নিশ্চিত matching নয়।
 - Chrome-এর বর্তমানে খোলা `https://supplier.tbint.app/` ট্যাব শনাক্ত করে।
 - লগ-ইন করা Chrome session ব্যবহার করে; Username/Password চায় না এবং সংরক্ষণ করে না।
 - Orders, Order Details, Cartons এবং New Carton পেজের দৃশ্যমান লেখা read-only ভাবে পরীক্ষা করে।
@@ -12,7 +14,7 @@
 
 ## এখনো চালু করা হয়নি
 - এক Excel ফাইলে একাধিক Order/Style-এর Packing List parsing ও QC।
-- PT Sticker PDF download এবং PDF-এর barcode থেকে EAN extraction।
+- PDF/image-এর barcode OCR বা barcode decoding করে EAN extraction (এখনো নেই; PDF/image sticker হলে screenshot/PDF থেকে আলাদা decoding প্রয়োজন)।
 - স্বয়ংক্রিয় Product EAN entry বা Scan।
 - Portal-এ Carton Create।
 - NVE সংগ্রহ এবং Shipping Mark PDF export।
