@@ -1,6 +1,7 @@
 const statusEl = document.getElementById("status");
 const routeEl = document.getElementById("route");
 const detailsEl = document.getElementById("details");
+const inspectButton = document.getElementById("inspect");
 
 function renderInspection(result) {
   const lines = [
@@ -19,48 +20,46 @@ function renderInspection(result) {
       lines.push("   Context: " + item.context);
     });
   } else {
-    lines.push("No readable EAN-13 text found. If the sticker is shown as a PDF/image, the browser may not expose its barcode text to this read-only inspector.");
+    lines.push("No readable EAN-13 text found. PDF/image sticker barcodes are not decoded in this version.");
   }
   lines.push("", "Possible PT / Sticker / PDF actions:");
-  if (result.candidates?.length) {
-    result.candidates.forEach((item, index) => {
-      lines.push((index + 1) + ". " + (item.text || item.title || "Link"));
-      if (item.href) lines.push("   " + item.href);
-    });
-  } else {
-    lines.push("No matching visible links or buttons found.");
-  }
+  (result.candidates || []).forEach((item, index) => {
+    lines.push((index + 1) + ". " + (item.text || item.title || "Link"));
+    if (item.href) lines.push("   " + item.href);
+  });
   lines.push("", "Visible tables (first rows):");
-  if (result.tables?.length) {
-    result.tables.forEach(table => {
-      lines.push("Table " + table.index + ":");
-      (table.rows || []).forEach(row => lines.push("  " + row.join(" | ")));
-    });
-  } else {
-    lines.push("No HTML tables detected on this page.");
-  }
+  (result.tables || []).forEach(table => {
+    lines.push("Table " + table.index + ":");
+    (table.rows || []).forEach(row => lines.push("  " + row.join(" | ")));
+  });
   lines.push("", "Visible text sample:", result.textSample || "");
   detailsEl.textContent = lines.join("\n");
 }
 
 async function inspect() {
+  inspectButton.disabled = true;
+  statusEl.textContent = "Inspecting portal page…";
+  detailsEl.textContent = "Please wait…";
   const [tab] = await chrome.tabs.query({active: true, currentWindow: true});
-  if (!tab || !tab.id || !tab.url || !tab.url.startsWith("https://supplier.tbint.app/")) {
-    statusEl.textContent = "Open supplier.tbint.app in this tab first.";
+  if (!tab?.id || !tab.url?.startsWith("https://supplier.tbint.app/")) {
+    statusEl.textContent = "Open TB Portal in this tab first.";
     routeEl.textContent = "";
-    detailsEl.textContent = "The extension only runs on the TB International Portal.";
+    detailsEl.textContent = "Open supplier.tbint.app, then click the extension again.";
+    inspectButton.disabled = false;
     return;
   }
   routeEl.textContent = new URL(tab.url).pathname;
   try {
     const result = await chrome.tabs.sendMessage(tab.id, {type: "TB_PORTAL_INSPECT"});
-    statusEl.textContent = result && result.ok ? "Portal page inspected (read-only)" : "Page inspection unavailable";
+    statusEl.textContent = result?.ok ? "Portal page inspected (read-only)" : "Inspection returned no data";
     renderInspection(result || {});
   } catch (error) {
-    statusEl.textContent = "Refresh the portal tab and try again.";
-    detailsEl.textContent = String(error);
+    statusEl.textContent = "Could not connect to the portal page";
+    detailsEl.textContent = "Please refresh the TB Portal tab (F5), wait until it finishes loading, then open this extension again.\n\nTechnical detail: " + String(error);
+  } finally {
+    inspectButton.disabled = false;
   }
 }
 
-document.getElementById("inspect").addEventListener("click", inspect);
+inspectButton.addEventListener("click", inspect);
 inspect();
