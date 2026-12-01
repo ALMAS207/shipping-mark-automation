@@ -8,7 +8,8 @@ import streamlit as st
 import xlrd
 from openpyxl import load_workbook
 from openpyxl.drawing.image import Image as XLImage
-from openpyxl.styles import Font, PatternFill, Alignment
+from openpyxl.styles import Font, PatternFill, Alignment, Border, Side
+from openpyxl.utils.cell import range_boundaries
 
 st.set_page_config(page_title="Shipping Mark Automation Pro", page_icon="📦", layout="wide")
 
@@ -508,6 +509,53 @@ def make_output(template_upload, records, qc_rows):
         sheet.cell(cell.row, cell.column + 1).value = value
         return True
 
+    def ensure_gross_weight_kgs(sheet):
+        """Keep the KGS unit visible beside the Gross Weight value on every style."""
+        cell = labelled_cell(sheet, "GROSS WEIGHT")
+        if cell is None:
+            return False
+        # Do not duplicate KGS if the template already has it on this row.
+        for col in range(cell.column + 1, min(sheet.max_column, cell.column + 10) + 1):
+            if norm_key(sheet.cell(cell.row, col).value) == "KGS":
+                return True
+        # Preserve any existing weight value; place KGS immediately after it.
+        last_value_col = cell.column
+        for col in range(cell.column + 1, min(sheet.max_column, cell.column + 8) + 1):
+            if sheet.cell(cell.row, col).value not in (None, ""):
+                last_value_col = col
+        target_col = last_value_col + 1
+        if target_col > sheet.max_column:
+            target_col = sheet.max_column + 1
+        sheet.cell(cell.row, target_col).value = "KGS"
+        return True
+
+    def apply_thick_print_frame(sheet):
+        """Apply a thick four-sided outer frame to the existing print area only."""
+        area = sheet.print_area
+        if not area:
+            return False
+        # Excel print_area may contain one or more comma-separated ranges.
+        for part in str(area).split(","):
+            clean = part.replace("$", "").split("!")[-1].strip()
+            try:
+                min_col, min_row, max_col, max_row = range_boundaries(clean)
+            except Exception:
+                continue
+            for row in range(min_row, max_row + 1):
+                for col in range(min_col, max_col + 1):
+                    cell = sheet.cell(row, col)
+                    current = cell.border
+                    left = Side(style="thick", color="000000") if col == min_col else current.left
+                    right = Side(style="thick", color="000000") if col == max_col else current.right
+                    top = Side(style="thick", color="000000") if row == min_row else current.top
+                    bottom = Side(style="thick", color="000000") if row == max_row else current.bottom
+                    cell.border = Border(left=left, right=right, top=top, bottom=bottom,
+                                         diagonal=current.diagonal, diagonal_direction=current.diagonal_direction,
+                                         diagonalUp=current.diagonalUp, diagonalDown=current.diagonalDown,
+                                         outline=current.outline, vertical=current.vertical,
+                                         horizontal=current.horizontal)
+        return True
+
     # Format workbook uses numbered carton sheets (e.g. SYDNEY_001),
     # not sheets named "AU SYDNEY MASTER". Use B2 for destination and C6 for style.
     format_measurements = {}
@@ -720,6 +768,10 @@ def make_output(template_upload, records, qc_rows):
                 sh.page_setup.scale = max(10, round(original_scale * 0.90))
         sh.row_breaks = deepcopy(master.row_breaks)
         sh.col_breaks = deepcopy(master.col_breaks)
+        # Ensure the gross-weight unit and the four-sided print frame are consistent
+        # across style-specific layouts and destination master fallbacks.
+        ensure_gross_weight_kgs(sh)
+        apply_thick_print_frame(sh)
         put_images(sh, key)
         generated_sheets.append(sh)
 
