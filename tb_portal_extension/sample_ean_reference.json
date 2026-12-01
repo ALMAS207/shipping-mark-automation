@@ -1,0 +1,38 @@
+{
+  "source": "user-provided PT Sticker screenshots",
+  "scope": "sample reference only; do not reuse for other orders",
+  "order_reference": "PB26-074 BY 1026",
+  "ean_format": "EAN-13",
+  "checksum_verified": true,
+  "styles": {
+    "BY004": {
+      "product": "T-Shirt Round Neck",
+      "colour": "Black",
+      "sizes": {
+        "XXS": "4065812840059",
+        "XS": "4053838350904",
+        "S": "4053838066720",
+        "M": "4053838066713",
+        "L": "4053838066706",
+        "XL": "4053838066737",
+        "XXL": "4053838066744",
+        "3XL": "4053838238707",
+        "4XL": "4053838238714",
+        "5XL": "4053838238721"
+      }
+    },
+    "BY102": {
+      "product": "Heavy Oversize Tee",
+      "colour": "White",
+      "sizes": {
+        "XXS": "4071542082515",
+        "XS": "4053838758113",
+        "S": "4053838366905",
+        "M": "4053838366899",
+        "L": "4053838366882",
+        "XL": "4053838366912",
+        "XXL": "4053838366929"
+      }
+    }
+  }
+}
