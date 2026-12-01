@@ -56,6 +56,30 @@
       .filter(item => /pt|sticker|label|pdf|print|download|ean/i.test(item.text + " " + item.href + " " + item.title))
       .slice(0, 60);
 
+    // Capture visible form controls and nearby labels for safe New Carton field mapping.
+    const formControls = Array.from(document.querySelectorAll("input,select,textarea,button"))
+      .filter(el => {
+        const rect = el.getBoundingClientRect();
+        const style = getComputedStyle(el);
+        return rect.width > 0 && rect.height > 0 && style.visibility !== "hidden" && style.display !== "none";
+      })
+      .slice(0, 100)
+      .map(el => {
+        const id = el.id || "";
+        const name = el.getAttribute("name") || "";
+        const label = id ? clean(document.querySelector('label[for="' + CSS.escape(id) + '"]')?.innerText) : "";
+        const parentText = clean(el.parentElement?.innerText || "").slice(0, 180);
+        return {
+          tag: el.tagName.toLowerCase(),
+          type: el.getAttribute("type") || "",
+          id, name, label,
+          placeholder: el.getAttribute("placeholder") || "",
+          value: el.tagName === "BUTTON" ? clean(el.innerText) : (el.value || ""),
+          options: el.tagName === "SELECT" ? Array.from(el.options).map(o => ({text: clean(o.text), value: o.value})).slice(0, 30) : [],
+          nearbyText: parentText
+        };
+      });
+
     const tables = Array.from(document.querySelectorAll("table")).slice(0, 8).map((table, index) => {
       const rows = Array.from(table.querySelectorAll("tr")).slice(0, 8).map(row =>
         Array.from(row.querySelectorAll("th,td")).map(cell => clean(cell.innerText)).slice(0, 18)
@@ -71,6 +95,7 @@
       labels: found,
       eanCandidates,
       candidates,
+      formControls,
       tables,
       textSample: bodyText.slice(0, 5000)
     };
