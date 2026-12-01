@@ -8,8 +8,20 @@ function renderInspection(result) {
     "Route: " + (result.route || ""),
     "Detected fields: " + ((result.labels || []).join(", ") || "none"),
     "",
-    "Possible PT / Sticker / PDF actions:"
+    "EAN-13 values visible as page text:"
   ];
+  if (result.eanCandidates?.length) {
+    result.eanCandidates.forEach((item, index) => {
+      lines.push((index + 1) + ". " + item.ean +
+        (item.nearbyModel ? " | Model: " + item.nearbyModel : "") +
+        (item.nearbyColour ? " | Colour: " + item.nearbyColour : "") +
+        (item.nearbySize ? " | Size: " + item.nearbySize : ""));
+      lines.push("   Context: " + item.context);
+    });
+  } else {
+    lines.push("No readable EAN-13 text found. If the sticker is shown as a PDF/image, the browser may not expose its barcode text to this read-only inspector.");
+  }
+  lines.push("", "Possible PT / Sticker / PDF actions:");
   if (result.candidates?.length) {
     result.candidates.forEach((item, index) => {
       lines.push((index + 1) + ". " + (item.text || item.title || "Link"));
