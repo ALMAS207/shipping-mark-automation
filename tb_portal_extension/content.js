@@ -2,10 +2,10 @@
   if (window.__tbShippingMarkHelperInstalled) return;
   window.__tbShippingMarkHelperInstalled = true;
 
-  const clean = value => String(value || "").replace(/\\s+/g, " ").trim();
+  const clean = value => String(value || "").replace(/\s+/g, " ").trim();
 
   function validEan13(value) {
-    if (!/^\\d{13}$/.test(value)) return false;
+    if (!/^\d{13}$/.test(value)) return false;
     const digits = value.split("").map(Number);
     const sum = digits.slice(0, 12).reduce((total, digit, index) =>
       total + digit * (index % 2 === 0 ? 1 : 3), 0);
@@ -27,7 +27,7 @@
     // Read only EAN-13 values that are actually present as page text.
     // A checksum check filters most unrelated 13-digit identifiers.
     const eanCandidates = [];
-    const eanRegex = /\\b\\d{13}\\b/g;
+    const eanRegex = /\b\d{13}\b/g;
     let match;
     while ((match = eanRegex.exec(bodyText)) !== null) {
       const ean = match[0];
@@ -35,9 +35,9 @@
       const start = Math.max(0, match.index - 110);
       const end = Math.min(bodyText.length, match.index + ean.length + 110);
       const context = bodyText.slice(start, end);
-      const sizeMatch = context.match(/\\b(XXS|XXL|XS|XL|[2-5]XL|[3-5]XL|S|M|L)\\b/i);
-      const modelMatch = context.match(/\\b[A-Z]{1,5}\\d{2,8}\\b/i);
-      const colourMatch = context.match(/\\b(black|white|navy|blue|red|grey|gray|green|beige|brown)\\b/i);
+      const sizeMatch = context.match(/\b(XXS|XXL|XS|XL|[2-5]XL|[3-5]XL|S|M|L)\b/i);
+      const modelMatch = context.match(/\b[A-Z]{1,5}\d{2,8}\b/i);
+      const colourMatch = context.match(/\b(black|white|navy|blue|red|grey|gray|green|beige|brown)\b/i);
       eanCandidates.push({
         ean,
         nearbySize: sizeMatch ? sizeMatch[0].toUpperCase() : "",
