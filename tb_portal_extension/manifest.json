@@ -1,0 +1,28 @@
+{
+  "manifest_version": 3,
+  "name": "Shipping Mark Automation Pro — TB Portal Helper",
+  "version": "0.1.0",
+  "description": "Reads visible TB International Portal page details in the already logged-in Chrome session. No credentials are collected.",
+  "permissions": [
+    "activeTab",
+    "storage"
+  ],
+  "host_permissions": [
+    "https://supplier.tbint.app/*"
+  ],
+  "action": {
+    "default_title": "TB Portal Helper",
+    "default_popup": "popup.html"
+  },
+  "content_scripts": [
+    {
+      "matches": [
+        "https://supplier.tbint.app/*"
+      ],
+      "js": [
+        "content.js"
+      ],
+      "run_at": "document_idle"
+    }
+  ]
+}
