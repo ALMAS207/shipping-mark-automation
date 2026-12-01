@@ -2,7 +2,15 @@
   if (window.__tbShippingMarkHelperInstalled) return;
   window.__tbShippingMarkHelperInstalled = true;
 
-  const clean = value => String(value || "").replace(/\s+/g, " ").trim();
+  const clean = value => String(value || "").replace(/\\s+/g, " ").trim();
+
+  function validEan13(value) {
+    if (!/^\\d{13}$/.test(value)) return false;
+    const digits = value.split("").map(Number);
+    const sum = digits.slice(0, 12).reduce((total, digit, index) =>
+      total + digit * (index % 2 === 0 ? 1 : 3), 0);
+    return (10 - (sum % 10)) % 10 === digits[12];
+  }
 
   function pageInspection() {
     const title = clean(document.title);
@@ -16,7 +24,29 @@
     ];
     const found = labels.filter(label => bodyText.toLowerCase().includes(label.toLowerCase()));
 
-    // Identify likely PT/sticker/PDF links without opening or downloading them.
+    // Read only EAN-13 values that are actually present as page text.
+    // A checksum check filters most unrelated 13-digit identifiers.
+    const eanCandidates = [];
+    const eanRegex = /\\b\\d{13}\\b/g;
+    let match;
+    while ((match = eanRegex.exec(bodyText)) !== null) {
+      const ean = match[0];
+      if (!validEan13(ean) || eanCandidates.some(item => item.ean === ean)) continue;
+      const start = Math.max(0, match.index - 110);
+      const end = Math.min(bodyText.length, match.index + ean.length + 110);
+      const context = bodyText.slice(start, end);
+      const sizeMatch = context.match(/\\b(XXS|XXL|XS|XL|[2-5]XL|[3-5]XL|S|M|L)\\b/i);
+      const modelMatch = context.match(/\\b[A-Z]{1,5}\\d{2,8}\\b/i);
+      const colourMatch = context.match(/\\b(black|white|navy|blue|red|grey|gray|green|beige|brown)\\b/i);
+      eanCandidates.push({
+        ean,
+        nearbySize: sizeMatch ? sizeMatch[0].toUpperCase() : "",
+        nearbyModel: modelMatch ? modelMatch[0] : "",
+        nearbyColour: colourMatch ? colourMatch[0] : "",
+        context
+      });
+    }
+
     const candidates = Array.from(document.querySelectorAll("a[href],button"))
       .map(el => ({
         text: clean(el.innerText || el.getAttribute("aria-label") || el.title),
@@ -26,7 +56,6 @@
       .filter(item => /pt|sticker|label|pdf|print|download|ean/i.test(item.text + " " + item.href + " " + item.title))
       .slice(0, 60);
 
-    // Capture visible table headers and a small number of rows for mapping review.
     const tables = Array.from(document.querySelectorAll("table")).slice(0, 8).map((table, index) => {
       const rows = Array.from(table.querySelectorAll("tr")).slice(0, 8).map(row =>
         Array.from(row.querySelectorAll("th,td")).map(cell => clean(cell.innerText)).slice(0, 18)
@@ -40,6 +69,7 @@
       title: heading || title || "TB International Portal",
       route,
       labels: found,
+      eanCandidates,
       candidates,
       tables,
       textSample: bodyText.slice(0, 5000)
