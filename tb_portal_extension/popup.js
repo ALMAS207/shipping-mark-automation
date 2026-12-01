@@ -27,6 +27,17 @@ function renderInspection(result) {
     lines.push((index + 1) + ". " + (item.text || item.title || "Link"));
     if (item.href) lines.push("   " + item.href);
   });
+  lines.push("", "Visible form fields (read-only mapping):");
+  (result.formControls || []).forEach((field, index) => {
+    lines.push((index + 1) + ". " + field.tag + (field.type ? " [" + field.type + "]" : "") +
+      " | label: " + (field.label || "—") +
+      " | name: " + (field.name || "—") +
+      " | id: " + (field.id || "—") +
+      " | placeholder: " + (field.placeholder || "—") +
+      " | value: " + (field.value || "—"));
+    if (field.options?.length) lines.push("   Options: " + field.options.map(o => o.text + " [" + o.value + "]").join(", "));
+    if (field.nearbyText) lines.push("   Nearby: " + field.nearbyText);
+  });
   lines.push("", "Visible tables (first rows):");
   (result.tables || []).forEach(table => {
     lines.push("Table " + table.index + ":");
