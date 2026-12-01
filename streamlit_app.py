@@ -109,6 +109,18 @@ hr { border-color:#d7e4f6 !important;margin:1.5rem 0 !important; }
 .sm-feature-icon { color:#7c3aed !important; }
 .sm-footer { background:linear-gradient(100deg,#241044,#4c1d95 55%,#7c3aed) !important; }
 hr { border-color:#e5dcfa !important; }
+.sm-hero { position:relative; display:flex; align-items:center; justify-content:space-between; gap:1rem; overflow:hidden; min-height:190px; padding:1.35rem 1.6rem; margin:.15rem 0 1.1rem; border-radius:20px; color:#fff; background:radial-gradient(circle at 65% 110%,rgba(255,204,74,.85),transparent 22%),linear-gradient(110deg,#21064f 0%,#4c1d95 38%,#6d28d9 68%,#25075e 100%); box-shadow:0 12px 30px rgba(76,29,149,.23); }
+.sm-hero:before { content:""; position:absolute; inset:0; opacity:.22; background:repeating-linear-gradient(135deg,transparent 0 34px,rgba(255,255,255,.15) 35px 38px,transparent 39px 70px); }
+.sm-hero-copy,.sm-hero-visual { position:relative; z-index:1; }
+.sm-hero-title { color:#fff; font-size:clamp(1.8rem,3.5vw,3.35rem); line-height:1.02; font-weight:950; letter-spacing:-.035em; text-shadow:0 3px 10px rgba(0,0,0,.22); }
+.sm-hero-title span { color:#ffdc35; }
+.sm-hero-buyer { display:inline-block; margin-top:.65rem; padding:.35rem .9rem; border-radius:999px; background:linear-gradient(100deg,#ffdf32,#ffb800); color:#24104d; font-size:clamp(1rem,1.7vw,1.45rem); font-weight:950; }
+.sm-hero-tag { color:#f0e8ff; margin-top:.6rem; font-weight:700; font-size:.95rem; }
+.sm-hero-visual { display:flex; align-items:center; justify-content:center; gap:.45rem; min-width:34%; }
+.sm-hero-plane { font-size:clamp(3.5rem,7vw,6.2rem); filter:drop-shadow(0 8px 8px rgba(0,0,0,.25)); transform:rotate(-8deg); }
+.sm-hero-globe { font-size:clamp(3rem,6vw,5.2rem); filter:drop-shadow(0 0 16px rgba(99,210,255,.6)); }
+.sm-hero-ship { font-size:clamp(3.3rem,6vw,5.5rem); filter:drop-shadow(0 8px 8px rgba(0,0,0,.25)); }
+@media(max-width:760px){ .sm-hero { align-items:flex-start; flex-direction:column; padding:1.1rem; } .sm-hero-visual { align-self:center; min-width:0; } }
 </style>
 """, unsafe_allow_html=True)
 
@@ -954,6 +966,21 @@ def get_format_styles(upload):
             + " Format-এ STYLE NO. label ও তার পাশের value যাচাই করুন।"
         )
     return next(iter(styles))
+
+st.markdown("""
+<div class="sm-hero">
+  <div class="sm-hero-copy">
+    <div class="sm-hero-title">Shipping Mark<br><span>Automation Pro</span></div>
+    <div class="sm-hero-buyer">BUYER: K-MART</div>
+    <div class="sm-hero-tag">✦ Generate Professional Shipping Marks from Your Packing List ✦</div>
+  </div>
+  <div class="sm-hero-visual">
+    <span class="sm-hero-plane">✈️</span>
+    <span class="sm-hero-globe">🌐</span>
+    <span class="sm-hero-ship">🚢</span>
+  </div>
+</div>
+""", unsafe_allow_html=True)
 
 st.markdown("""
 <div id="home" class="sm-main-top">
