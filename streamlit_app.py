@@ -833,53 +833,57 @@ def make_output(template_upload, records, qc_rows):
             blister_qty_number = None
 
         def matching_measurements(destinations_to_search):
-            values = []
+            # One Port gets one vote. If that Port has multiple conflicting
+            # dimensions for the same Style + SIZE + pack quantity + blister
+            # quantity, treat that Port as ambiguous instead of counting
+            # duplicate table rows as extra votes.
+            port_measurements = {}
             if blister_qty_number is None:
-                return values
+                return port_measurements
+            packing_pack_qty = pack_key(rec.get("shipper", ""))
+            if not packing_pack_qty:
+                return port_measurements
+
             for search_dest in destinations_to_search:
+                values = set()
                 for rule in dimension_rules_by_size.get((search_dest, style_key, size_key), []):
                     # The Format sheet's own SIZE and QTY SHIPPER PACK must
                     # agree with the Packing List before its measurement table
-                    # can be considered. This prevents borrowing a dimension
-                    # from a different blister-pack configuration.
-                    # Universal rule for EVERY Style: a Format sheet is eligible
-                    # only when its own SIZE and QTY SHIPPER PACK both match the
-                    # Packing List. A missing Format pack quantity is not a safe
-                    # match, so never borrow that sheet's measurement.
+                    # can be considered. Colour is deliberately ignored.
                     format_pack_qty = rule.get("pack_qty", "")
-                    packing_pack_qty = pack_key(rec.get("shipper", ""))
-                    if not format_pack_qty or not packing_pack_qty or format_pack_qty != packing_pack_qty:
+                    if not format_pack_qty or format_pack_qty != packing_pack_qty:
                         continue
                     if not qty_in_range(rule.get("qty_rule"), blister_qty_number):
                         continue
                     value = clean_measurement(rule.get("measurement", ""))
                     if value and re.search(r"\d+X\d+X\d+", value.upper().replace(" ", "")):
-                        values.append(value)
-            return values
+                        values.add(value)
+                # A Port contributes a vote only when all its matching rows
+                # agree on exactly one dimension.
+                if len(values) == 1:
+                    port_measurements[search_dest] = next(iter(values))
+            return port_measurements
 
-        # Current Port first. Do not mix in other ports if this Port has a
-        # reliable majority (including a single matching source).
-        local_values = matching_measurements([dest])
-        local_counts = Counter(local_values)
-        measurement = ""
-        if local_counts:
-            top_count = max(local_counts.values())
-            winners = [value for value, count in local_counts.items() if count == top_count]
-            if len(winners) == 1:
-                measurement = winners[0]
+        def majority_measurement(port_measurements):
+            counts = Counter(port_measurements.values())
+            if not counts:
+                return ""
+            top_count = max(counts.values())
+            winners = [value for value, count in counts.items() if count == top_count]
+            return winners[0] if len(winners) == 1 else ""
 
-        # If local Port has no match or its measurements are tied, use the
-        # other AU Ports (or all four AU Ports for NZ/Auckland).
+        # Search the Packing List's own Port first. Keep its result when it
+        # has one unambiguous measurement; do not let other Ports override it.
+        local_measurements = matching_measurements([dest])
+        measurement = majority_measurement(local_measurements)
+
+        # Only when the local Port has no unambiguous match, search the other
+        # three AU Ports. For NZ/Auckland, search all four AU Ports.
         if not measurement:
             au_ports = ["SYDNEY", "MELBOURNE", "BRISBANE", "PERTH"]
             fallback_ports = [port for port in au_ports if port != dest]
-            fallback_values = matching_measurements(fallback_ports)
-            fallback_counts = Counter(fallback_values)
-            if fallback_counts:
-                top_count = max(fallback_counts.values())
-                winners = [value for value, count in fallback_counts.items() if count == top_count]
-                if len(winners) == 1:
-                    measurement = winners[0]
+            fallback_measurements = matching_measurements(fallback_ports)
+            measurement = majority_measurement(fallback_measurements)
         if labelled_cell(master, "DIMENSION") is None:
             measurement = ""
 
