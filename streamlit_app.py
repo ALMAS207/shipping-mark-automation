@@ -122,6 +122,47 @@ hr { border-color:#e5dcfa !important; }
 .sm-hero-globe { font-size:clamp(3rem,6vw,5.2rem); filter:drop-shadow(0 0 16px rgba(99,210,255,.6)); }
 .sm-hero-ship { font-size:clamp(3.3rem,6vw,5.5rem); filter:drop-shadow(0 8px 8px rgba(0,0,0,.25)); }
 @media(max-width:760px){ .sm-hero { align-items:flex-start; flex-direction:column; padding:1.1rem; } .sm-hero-visual { align-self:center; min-width:0; } }
+
+/* Design 5 — Ocean Blue & Navy: visual-only theme matching approved dashboard mockup */
+:root { --ocean:#0757c9; --ocean2:#078be8; --sky:#22b8f0; --ink:#09295f; --line:#d5e5fa; }
+.stApp, [data-testid="stAppViewContainer"] { background:linear-gradient(135deg,#f7fbff 0%,#edf5ff 55%,#e8f3ff 100%) !important; color:#09295f !important; }
+[data-testid="stHeader"] { background:rgba(245,250,255,.96) !important; }
+[data-testid="stSidebar"] { background:linear-gradient(180deg,#031b45 0%,#063b80 58%,#0875b8 100%) !important; border-right:1px solid rgba(255,255,255,.14); }
+[data-testid="stSidebar"] * { color:#eff8ff !important; }
+[data-testid="stSidebar"] [data-testid="stMarkdownContainer"] p { color:#d8edff !important; }
+.sm-sidebar-tag { color:#a9e4ff !important; }
+.sm-side-nav { color:#f2f9ff !important; background:rgba(255,255,255,.075) !important; border-color:rgba(255,255,255,.13) !important; }
+.sm-side-nav:hover { background:rgba(255,255,255,.17) !important; transform:translateX(3px); }
+.sm-side-nav:first-of-type { background:linear-gradient(100deg,#078be8,#0757c9) !important; box-shadow:0 7px 20px rgba(0,0,0,.2) !important; }
+.sm-side-note { color:#e3f4ff !important; border-color:rgba(255,255,255,.2) !important; background:rgba(255,255,255,.08) !important; }
+.sm-page-title,h1,h2,h3,.sm-section-title,.sm-upload-heading { color:#082e70 !important; }
+.sm-page-sub,[data-testid="stCaptionContainer"] { color:#657f9f !important; }
+.sm-status { color:#087c54 !important; background:#e5f8ee !important; border-color:#b6e9ce !important; }
+.sm-welcome { background:linear-gradient(105deg,#eaf4ff,#d8ebff 58%,#c9e3ff) !important; border-color:#b8d7fb !important; box-shadow:0 8px 24px rgba(7,72,150,.08) !important; }
+.sm-welcome-icon { background:linear-gradient(145deg,#19a9f4,#0757c9) !important; box-shadow:0 7px 16px rgba(7,87,201,.24) !important; }
+.sm-welcome strong { color:#082e70 !important; }
+.sm-welcome p { color:#31577f !important; }
+[data-testid="stFileUploader"] { border-color:#d3e3f7 !important; box-shadow:0 8px 24px rgba(7,55,120,.07) !important; }
+[data-testid="stFileUploader"] label { color:#0b438f !important; }
+[data-testid="stFileUploader"] section { border-color:#8dbbf2 !important; background:#f8fbff !important; }
+[data-testid="stFileUploader"] section:hover { border-color:#0875df !important; background:#edf6ff !important; }
+.stButton > button[kind="primary"] { background:linear-gradient(100deg,#0798ee,#0757d6 58%,#2148e8) !important; box-shadow:0 9px 24px rgba(7,87,201,.24) !important; }
+.stButton > button[kind="primary"]:hover { box-shadow:0 13px 28px rgba(7,87,201,.34) !important; }
+.stDownloadButton button { background:linear-gradient(100deg,#087bca,#0757c9) !important; }
+[data-testid="stExpander"] { border-color:#d6e5f8 !important; }
+[data-testid="stExpander"] summary { color:#0b438f !important; }
+.sm-panel { border-color:#d4e3f7 !important; box-shadow:0 7px 22px rgba(7,55,120,.07) !important; }
+.sm-panel-head { background:linear-gradient(100deg,#064da8,#087fe0 60%,#12a9ec) !important; }
+.sm-panel-body,.sm-rule,.sm-feature { color:#12366e !important; }
+.sm-feature { border-color:#d9e7f8 !important; }
+.sm-feature-icon { color:#0879df !important; }
+.sm-footer { background:linear-gradient(100deg,#031b45,#06458f 55%,#087bd0) !important; }
+.sm-hero { background:radial-gradient(circle at 72% 110%,rgba(255,208,67,.78),transparent 23%),linear-gradient(108deg,#031b45 0%,#064da8 38%,#078be8 72%,#0757c9 100%) !important; box-shadow:0 12px 30px rgba(5,69,145,.22) !important; border:1px solid rgba(255,255,255,.18); }
+.sm-hero:before { opacity:.2 !important; background:repeating-linear-gradient(135deg,transparent 0 34px,rgba(255,255,255,.16) 35px 38px,transparent 39px 70px) !important; }
+.sm-hero-buyer { background:linear-gradient(100deg,#ffe13b,#ffbd08) !important; color:#08234d !important; }
+.sm-hero-tag { color:#e7f5ff !important; }
+hr { border-color:#d5e5fa !important; }
+
 </style>
 """, unsafe_allow_html=True)
 
