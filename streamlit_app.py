@@ -555,16 +555,26 @@ def make_output(template_upload, records, qc_rows):
         exact = re.fullmatch(r"\d+(?:\.\d+)?", value)
         return bool(exact and qty == float(value))
 
-    def format_qty_rule_on_row(sheet, row_number):
-        """Find the range/exact-quantity rule on the formula's measurement-table row."""
-        for cell in sheet[row_number]:
-            value = text(cell.value).replace(" ", "")
-            if re.fullmatch(r"\d+(?:\.\d+)?-\d+(?:\.\d+)?", value):
-                return cell.value
-        for cell in sheet[row_number]:
-            value = text(cell.value).replace(" ", "")
-            if re.fullmatch(r"\d+(?:\.\d+)?", value):
-                return cell.value
+    def quantity_rule_column(sheet):
+        """Identify the Format table's quantity-rule column, avoiding unrelated numeric cells."""
+        scores = defaultdict(int)
+        for row in sheet.iter_rows():
+            for cell in row:
+                value = text(cell.value).replace(" ", "")
+                if re.fullmatch(r"\\d+(?:\\.\\d+)?-\\d+(?:\\.\\d+)?", value):
+                    scores[cell.column] += 3
+                elif re.fullmatch(r"\\d+(?:\\.\\d+)?", value):
+                    scores[cell.column] += 1
+        return max(scores, key=lambda col: (scores[col], -col)) if scores else None
+
+    def format_qty_rule_on_row(sheet, row_number, rule_column):
+        """Read only the detected quantity-rule column on the formula's table row."""
+        if not rule_column:
+            return None
+        value = sheet.cell(row_number, rule_column).value
+        compact = text(value).replace(" ", "")
+        if re.fullmatch(r"\\d+(?:\\.\\d+)?-\\d+(?:\\.\\d+)?|\\d+(?:\\.\\d+)?", compact):
+            return value
         return None
 
     def measurement_from_format(sheet, blister_qty, dimension_column):
@@ -701,11 +711,13 @@ def make_output(template_upload, records, qc_rows):
             format_size = pack_key(labelled_value(data_sheet, "SIZE"))
             formula_column, formula_row = dimension_formula_reference(candidate)
             format_pack_qty = pack_key(labelled_value(data_sheet, "QTY SHIPPER PACK"))
+            rule_column = quantity_rule_column(candidate)
             if format_size and formula_column and formula_row:
                 # Keep the rule and measurement from THIS numbered Format sheet.
-                # Different sheets can use different formula columns (for example F/G)
-                # even when SIZE and BLISTER QTY ranges are identical.
-                format_qty_rule = format_qty_rule_on_row(candidate, formula_row)
+                # Different sheets can use different formula columns (for example F/G).
+                # Read the quantity rule only from the detected rule column, never
+                # from carton serials, keycodes or other numeric cells on that row.
+                format_qty_rule = format_qty_rule_on_row(candidate, formula_row, rule_column)
                 format_dimension = clean_measurement(
                     candidate[f"{formula_column}{formula_row}"].value
                 )
