@@ -801,7 +801,8 @@ def make_output(template_upload, records, qc_rows):
         # BLISTER QTY, search the same Style + SIZE in all four AU ports.
         # Only borrow a value actually defined by another port's Format.
         borrowed_from_other_port = False
-        if not matching_rules and blister_qty_number is not None and dest in {"SYDNEY", "MELBOURNE", "BRISBANE", "PERTH"}:
+        has_local_measurement = any(clean_measurement(rule.get("measurement", "")) for _, rule in matching_rules)
+        if not has_local_measurement and blister_qty_number is not None and dest in {"SYDNEY", "MELBOURNE", "BRISBANE", "PERTH"}:
             cross_port_matches = []
             for rule in dimension_rules_any_port.get((style_key, size_key), []):
                 if rule.get("destination") != dest and qty_in_range(rule.get("qty_rule"), blister_qty_number):
