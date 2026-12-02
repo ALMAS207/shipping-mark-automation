@@ -595,7 +595,21 @@ def make_output(template_upload, records, qc_rows):
         return ""
 
     def sheet_destination(sheet):
-        # Destination may be in B2, B3, or another cell depending on customer format.
+        # The Format's B2 is linked to the selected destination cell (I3/I4/I5/I6).
+        # Prioritize that resolved value: scanning the whole lookup table first
+        # incorrectly classified every MEL/BRI/PER sheet as SYDNEY because I3
+        # also contains AU/SYDNEY as the first destination option.
+        preferred = destination_key(sheet["B2"].value)
+        if preferred:
+            return preferred
+        # If a formula has no cached result, infer from the numbered sheet prefix.
+        title = text(sheet.title).upper()
+        prefix_map = {"SYD": "SYDNEY", "MEL": "MELBOURNE",
+                      "BRI": "BRISBANE", "PER": "PERTH", "NZ": "AUCKLAND"}
+        prefix = re.match(r"^([A-Z]+)[-_]", title)
+        if prefix and prefix.group(1) in prefix_map:
+            return prefix_map[prefix.group(1)]
+        # Last-resort compatibility for formats without a B2 destination selector.
         for row in sheet.iter_rows():
             for cell in row:
                 dest = destination_key(cell.value)
