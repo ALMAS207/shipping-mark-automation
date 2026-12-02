@@ -561,9 +561,9 @@ def make_output(template_upload, records, qc_rows):
         for row in sheet.iter_rows():
             for cell in row:
                 value = text(cell.value).replace(" ", "")
-                if re.fullmatch(r"\\d+(?:\\.\\d+)?-\\d+(?:\\.\\d+)?", value):
+                if re.fullmatch(r"\d+(?:\.\\d+)?-\\d+(?:\.\\d+)?", value):
                     scores[cell.column] += 3
-                elif re.fullmatch(r"\\d+(?:\\.\\d+)?", value):
+                elif re.fullmatch(r"\d+(?:\.\\d+)?", value):
                     scores[cell.column] += 1
         return max(scores, key=lambda col: (scores[col], -col)) if scores else None
 
@@ -573,7 +573,7 @@ def make_output(template_upload, records, qc_rows):
             return None
         value = sheet.cell(row_number, rule_column).value
         compact = text(value).replace(" ", "")
-        if re.fullmatch(r"\\d+(?:\\.\\d+)?-\\d+(?:\\.\\d+)?|\\d+(?:\\.\\d+)?", compact):
+        if re.fullmatch(r"\d+(?:\.\\d+)?-\\d+(?:\.\\d+)?|\\d+(?:\.\\d+)?", compact):
             return value
         return None
 
@@ -809,7 +809,7 @@ def make_output(template_upload, records, qc_rows):
                     if not qty_in_range(rule.get("qty_rule"), blister_qty_number):
                         continue
                     value = clean_measurement(rule.get("measurement", ""))
-                    if value and re.search(r"\\d+X\\d+X\\d+", value.upper().replace(" ", "")):
+                    if value and re.search(r"\d+X\\d+X\\d+", value.upper().replace(" ", "")):
                         values.append(value)
             return values
 
@@ -1035,7 +1035,7 @@ def get_format_styles(upload):
             # Legacy template fallback: C6 is only accepted when it contains
             # letters as well as digits (e.g. 11NSBK153), not a numeric keycode.
             candidate = text(sh["C6"].value)
-            if re.search(r"[A-Z]", candidate.upper()) and re.search(r"\\d", candidate):
+            if re.search(r"[A-Z]", candidate.upper()) and re.search(r"\d", candidate):
                 found = candidate
         if found:
             styles.add(re.sub(r"[^A-Z0-9]", "", found.upper()))
