@@ -163,6 +163,12 @@ hr { border-color:#e5dcfa !important; }
 .sm-hero-tag { color:#e7f5ff !important; }
 hr { border-color:#d5e5fa !important; }
 
+
+/* Real aviation and maritime photography in the hero banner */
+.sm-hero-visual { flex:1 1 48%; min-width:0; height:176px; overflow:hidden; border-radius:14px; align-self:stretch; }
+.sm-hero-photo { display:block; width:100%; height:100%; object-fit:cover; object-position:center 43%; border-radius:14px; filter:saturate(1.08) contrast(1.03); box-shadow:0 8px 20px rgba(0,0,0,.2); }
+@media(max-width:760px){ .sm-hero-visual { width:100%; height:130px; align-self:stretch; } }
+
 </style>
 """, unsafe_allow_html=True)
 
@@ -1146,9 +1152,7 @@ st.markdown("""
     <div class="sm-hero-tag">✦ Generate Professional Shipping Marks from Your Packing List ✦</div>
   </div>
   <div class="sm-hero-visual">
-    <span class="sm-hero-plane">✈️</span>
-    <span class="sm-hero-globe">🌐</span>
-    <span class="sm-hero-ship">🚢</span>
+    <img class="sm-hero-photo" src="https://commons.wikimedia.org/wiki/Special:FilePath/Plane_flying_over_ship_on_ocean.jpg" alt="Real airplane flying over a ship at sea">
   </div>
 </div>
 """, unsafe_allow_html=True)
