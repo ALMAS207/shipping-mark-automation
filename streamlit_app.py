@@ -893,7 +893,7 @@ def make_output(template_upload, records, qc_rows):
     report.append(["Destination ও Style", "ঠিক আছে", "সম্ভব হলে নির্দিষ্ট Style-এর Layout ব্যবহার হয়েছে; না থাকলে একই Destination-এর Master/Layout ব্যবহার হয়েছে।"])
     for fallback_dest, fallback_style, fallback_sheet in style_fallbacks:
         report.append(["নতুন Style-এর Layout", "তথ্য", f"{fallback_dest} / {fallback_style}: নির্দিষ্ট Style-এর Sheet না থাকায় '{fallback_sheet}' Layout ব্যবহার হয়েছে।"])
-report.append(["কার্টন মাপের উৎস", "ঠিক আছে", "Packing List-এর SIZE ও BLISTER QTY অনুযায়ী matching Style-এর Shipping Mark Format-এর নিজস্ব SIZE/BLISTER QTY rule এবং সেই sheet-এর নির্ধারিত Measurement থেকে DIMENSION নেওয়া হয়েছে। Format-এর range/exact value-তে মিল না থাকলে বা একইভাবে মেলা Format rule-এ ভিন্ন Measurement থাকলে DIMENSION ফাঁকা রাখা হয়েছে; কোনো Default Measurement ব্যবহার করা হয়নি।"])
+    report.append(["কার্টন মাপের উৎস", "ঠিক আছে", "Packing List-এর SIZE ও BLISTER QTY অনুযায়ী matching Style-এর Shipping Mark Format-এর নিজস্ব SIZE/BLISTER QTY rule এবং সেই sheet-এর নির্ধারিত Measurement থেকে DIMENSION নেওয়া হয়েছে। Format-এর range/exact value-তে মিল না থাকলে বা একইভাবে মেলা Format rule-এ ভিন্ন Measurement থাকলে DIMENSION ফাঁকা রাখা হয়েছে; কোনো Default Measurement ব্যবহার করা হয়নি।"])
     report.append(["Master Sheet", "ঠিক আছে", f"মূল Destination Master Sheet রাখা হয়েছে: {len(master_sheets)}টি।"])
     report.append(["কার্টন মাপের দ্বন্দ্ব", "ঠিক আছে", "ব্যবহৃত Destination / Style / Qty অনুযায়ী পরস্পরবিরোধী মাপ পাওয়া যায়নি।"])
     report.append(["হ্যাঙ্গার লোগো ও প্রিন্ট বিন্যাস", "ঠিক আছে", "মূল Format-এর লোগোর আকার, অবস্থান এবং Print Settings অপরিবর্তিত রাখা হয়েছে।"])
