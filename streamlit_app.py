@@ -3,6 +3,7 @@ from copy import copy, deepcopy
 from io import BytesIO
 from pathlib import Path
 import zipfile
+from collections import Counter, defaultdict
 
 import streamlit as st
 import xlrd
@@ -534,6 +535,46 @@ def make_output(template_upload, records, qc_rows):
             return None
         return min(matches, key=lambda cell: (cell.column, cell.row))
 
+    def dimension_formula_column(sheet):
+        """Read the dimension lookup column (e.g. F or G) from this format sheet's own formula."""
+        label_cell = labelled_cell(sheet, "DIMENSION")
+        if label_cell is None:
+            return None
+        for col in range(label_cell.column + 1, min(sheet.max_column, label_cell.column + 5) + 1):
+            value = sheet.cell(label_cell.row, col).value
+            if isinstance(value, str):
+                match = re.fullmatch(r"=\$?([A-Z]{1,3})\$?\d+", value.strip().upper())
+                if match:
+                    return match.group(1)
+        return None
+
+    def measurement_from_format(sheet, blister_qty, dimension_column):
+        """Match Packing List BLISTER QTY to the range/exact-value table in this Style's Format."""
+        raw = text(blister_qty).replace(",", "").strip()
+        try:
+            qty = float(raw)
+        except (TypeError, ValueError):
+            return ""
+        if not dimension_column:
+            return ""
+        for row in sheet.iter_rows():
+            for cell in row:
+                value = text(cell.value).replace(" ", "")
+                match = re.fullmatch(r"(\d+(?:\.\d+)?)-(\d+(?:\.\d+)?)", value)
+                exact = re.fullmatch(r"\d+(?:\.\d+)?", value)
+                matched = False
+                if match:
+                    low, high = float(match.group(1)), float(match.group(2))
+                    matched = low <= qty <= high
+                elif exact:
+                    matched = qty == float(value)
+                if matched:
+                    dimension = sheet[f"{dimension_column}{cell.row}"].value
+                    cleaned = clean_measurement(dimension)
+                    if cleaned and re.search(r"\d+X\d+X\d+", cleaned.upper().replace(" ", "")):
+                        return cleaned
+        return ""
+
     def sheet_destination(sheet):
         # Destination may be in B2, B3, or another cell depending on customer format.
         for row in sheet.iter_rows():
@@ -611,12 +652,20 @@ def make_output(template_upload, records, qc_rows):
     destination_bases = {}
     images_by_key = {}
     master_sheets = []
+    # Each numbered Format sheet carries its own SIZE and DIMENSION formula.
+    # Use those sheets to learn which measurement-table column belongs to each SIZE.
+    dimension_columns_by_size = defaultdict(list)
 
     for candidate in wb.worksheets:
         data_sheet = data_wb[candidate.title]
         dest = sheet_destination(data_sheet)
         style_key = norm_key(labelled_value(data_sheet, "STYLE NO."))
         format_order = text(labelled_value(data_sheet, "ORDER NO."))
+        if dest and style_key:
+            format_size = pack_key(labelled_value(data_sheet, "SIZE"))
+            formula_column = dimension_formula_column(candidate)
+            if format_size and formula_column:
+                dimension_columns_by_size[(dest, style_key, format_size)].append(formula_column)
         if format_order:
             format_orders.add(format_order)
         if dest:
@@ -675,9 +724,13 @@ def make_output(template_upload, records, qc_rows):
         key = (dest, style_key)
         master = base_by_key[key]
 
-        # Use only the Packing List Billistar measurement. The Format determines
-        # whether/where a DIMENSION field exists; it is never a source of values.
-        measurement = clean_measurement(rec.get("measurement", ""))
+        # Universal rule: Packing List BLISTER QTY selects the matching range/value
+        # in this Style's own Shipping Mark Format measurement table. SIZE selects
+        # the table's dimension column using the formulas embedded in the Format sheets.
+        size_key = pack_key(rec.get("size", ""))
+        column_options = dimension_columns_by_size.get((dest, style_key, size_key), [])
+        dimension_column = Counter(column_options).most_common(1)[0][0] if column_options else dimension_formula_column(master)
+        measurement = measurement_from_format(master, rec.get("shipper", ""), dimension_column)
         if labelled_cell(master, "DIMENSION") is None:
             measurement = ""
 
@@ -777,7 +830,7 @@ def make_output(template_upload, records, qc_rows):
     report.append(["Destination ও Style", "ঠিক আছে", "সম্ভব হলে নির্দিষ্ট Style-এর Layout ব্যবহার হয়েছে; না থাকলে একই Destination-এর Master/Layout ব্যবহার হয়েছে।"])
     for fallback_dest, fallback_style, fallback_sheet in style_fallbacks:
         report.append(["নতুন Style-এর Layout", "তথ্য", f"{fallback_dest} / {fallback_style}: নির্দিষ্ট Style-এর Sheet না থাকায় '{fallback_sheet}' Layout ব্যবহার হয়েছে।"])
-    report.append(["কার্টন মাপের উৎস", "ঠিক আছে", "Measurement শুধু Packing List-এর Billistar/Measurement কলাম থেকে নেওয়া হয়েছে। Shipping Mark Format-এর DIMENSION ঘর ও Layout অনুযায়ী বসানো হয়েছে। Billistar-এ মাপ না থাকলে বা Format-এ DIMENSION ঘর না থাকলে Measurement ফাঁকা রাখা হয়েছে; কোনো Default বা Format থেকে নেওয়া মাপ বসানো হয়নি।"])
+    report.append(["কার্টন মাপের উৎস", "ঠিক আছে", "Packing List-এর BLISTER QTY দিয়ে matching Style-এর Shipping Mark Format-এর SIZE-ভিত্তিক Measurement Table থেকে DIMENSION নেওয়া হয়েছে। Format-এর range/exact value-এর সঙ্গে মিল না থাকলে Measurement ফাঁকা রাখা হয়েছে; কোনো Default Measurement ব্যবহার করা হয়নি।"])
     report.append(["Master Sheet", "ঠিক আছে", f"মূল Destination Master Sheet রাখা হয়েছে: {len(master_sheets)}টি।"])
     report.append(["কার্টন মাপের দ্বন্দ্ব", "ঠিক আছে", "ব্যবহৃত Destination / Style / Qty অনুযায়ী পরস্পরবিরোধী মাপ পাওয়া যায়নি।"])
     report.append(["হ্যাঙ্গার লোগো ও প্রিন্ট বিন্যাস", "ঠিক আছে", "মূল Format-এর লোগোর আকার, অবস্থান এবং Print Settings অপরিবর্তিত রাখা হয়েছে।"])
@@ -919,7 +972,7 @@ st.markdown("""
 """, unsafe_allow_html=True)
 
 with st.expander("কাজের নিয়ম ও গুরুত্বপূর্ণ তথ্য", expanded=False):
-    st.markdown("একসঙ্গে একাধিক Style-এর আলাদা Packing List ও আলাদা Shipping Mark Format Upload করুন। Software শুধু Style No. মিলিয়ে pair করবে; Packing List ও Format-এর Order No. আলাদা হলেও Format reject করবে না। Output-এ Packing List-এর Order No. বসবে এবং QC REPORT-এ এই নিয়ম দেখাবে। প্রতিটি Style-এর Excel একটি ZIP ফাইলে দেবে। Carton range-এ 001 / 1 / 1.0 এবং cell-এর extra space থাকলেও চিনবে; Colour/Keycode/Size-এর বাইরের space স্বয়ংক্রিয়ভাবে পরিষ্কার করবে। Auto-fix করা বিষয় QC REPORT-এ লিখবে। Sheet name-এ SYDNEY, AU SYDNEY, NZ AUCKLAND বা extra space থাকলেও চিনবে। Carton সংখ্যা fixed নয়—Packing List-এর range থেকে যত Carton পাওয়া যাবে তত Label তৈরি হবে। Summary count থাকলে তার সঙ্গে মিলিয়ে দেখা হবে; অমিল হলে readable carton ranges generate হবে এবং QC REPORT-এ REVIEW warning দেখাবে। AU ও NZ Destination Master Sheet-ও output-এ থাকবে। নতুন Style-এর আলাদা numbered sheet না থাকলেও একই Destination-এর Master Layout ব্যবহার করে Shipping Mark তৈরি হবে; QC REPORT-এ fallback sheet-এর নাম থাকবে। Measurement Packing List-এর Billistar/Measurement কলাম থেকে নেওয়া হবে এবং Shipping Mark Format-এর DIMENSION ঘর ও Layout অনুযায়ী বসবে। Billistar-এ মাপ না থাকলে বা Format-এ DIMENSION ঘর না থাকলে Measurement ফাঁকা থাকবে; কোনো Default বা Format-এর পুরোনো Dimension value ব্যবহার হবে না। শুধু Dimension-এর শেষ মাপ 10 CM বা 13 CM হলে Shipping Mark 10% ছোট print scale-এ হবে, অন্য সব Measurement-এর print scale অপরিবর্তিত থাকবে।")
+    st.markdown("একসঙ্গে একাধিক Style-এর আলাদা Packing List ও আলাদা Shipping Mark Format Upload করুন। Software শুধু Style No. মিলিয়ে pair করবে; Packing List ও Format-এর Order No. আলাদা হলেও Format reject করবে না। Output-এ Packing List-এর Order No. বসবে এবং QC REPORT-এ এই নিয়ম দেখাবে। প্রতিটি Style-এর Excel একটি ZIP ফাইলে দেবে। Carton range-এ 001 / 1 / 1.0 এবং cell-এর extra space থাকলেও চিনবে; Colour/Keycode/Size-এর বাইরের space স্বয়ংক্রিয়ভাবে পরিষ্কার করবে। Auto-fix করা বিষয় QC REPORT-এ লিখবে। Sheet name-এ SYDNEY, AU SYDNEY, NZ AUCKLAND বা extra space থাকলেও চিনবে। Carton সংখ্যা fixed নয়—Packing List-এর range থেকে যত Carton পাওয়া যাবে তত Label তৈরি হবে। Summary count থাকলে তার সঙ্গে মিলিয়ে দেখা হবে; অমিল হলে readable carton ranges generate হবে এবং QC REPORT-এ REVIEW warning দেখাবে। AU ও NZ Destination Master Sheet-ও output-এ থাকবে। নতুন Style-এর আলাদা numbered sheet না থাকলেও একই Destination-এর Master Layout ব্যবহার করে Shipping Mark তৈরি হবে; QC REPORT-এ fallback sheet-এর নাম থাকবে। Packing List-এর SIZE ও BLISTER QTY অনুসরণ করে matching Style-এর Shipping Mark Format-এর Measurement Table থেকে DIMENSION নেওয়া হবে। Format-এর range/exact value-তে মিল না থাকলে Measurement ফাঁকা থাকবে; কোনো Default Measurement ব্যবহার হবে না। শুধু Dimension-এর শেষ মাপ 10 CM বা 13 CM হলে Shipping Mark 10% ছোট print scale-এ হবে, অন্য সব Measurement-এর print scale অপরিবর্তিত থাকবে।")
 upload_col1, upload_col2 = st.columns(2, gap="large")
 with upload_col1:
     packing_files = st.file_uploader(
@@ -1026,7 +1079,7 @@ st.markdown("""
 
 
 st.divider()
-st.caption("প্রতিদিন নতুন Order-এর Packing List (.XLS/.XLSX/.XLSM) এবং Shipping Mark Format (.XLSX) Upload করলেই তৈরি হবে। Destination sheet-এর নামের extra space, slash, hyphen এবং AU prefix উপেক্ষা হবে; Carton range-এ 001 / 1 / 1.0 numeric text গ্রহণযোগ্য এবং output carton number-এ leading zero বাদ যাবে; Measurement Packing List-এর Billistar থেকে নিয়ে Format-এর DIMENSION ঘর ও Layout অনুযায়ী বসানো হবে।")
+st.caption("প্রতিদিন নতুন Order-এর Packing List (.XLS/.XLSX/.XLSM) এবং Shipping Mark Format (.XLSX) Upload করলেই তৈরি হবে। Destination sheet-এর নামের extra space, slash, hyphen এবং AU prefix উপেক্ষা হবে; Carton range-এ 001 / 1 / 1.0 numeric text গ্রহণযোগ্য এবং output carton number-এ leading zero বাদ যাবে; Packing List-এর SIZE ও BLISTER QTY অনুযায়ী Format-এর Measurement Table থেকে DIMENSION বসানো হবে।")
 st.caption("AU SYDNEY এবং NZ AUCKLAND master sheet-সহ Format-এর সব প্রাসঙ্গিক Destination Master Sheet output-এ রাখা হবে; Carton label-গুলো Master Layout থেকে তৈরি হবে।")
 
 with st.expander("Software-এর নিয়ম / Automatic Column Mapping", expanded=True):
@@ -1036,7 +1089,7 @@ with st.expander("Software-এর নিয়ম / Automatic Column Mapping", expa
     - Carton Range: Column A–B, Row 44 থেকে; 001 / 1 / 1.0 numeric text গ্রহণযোগ্য, output-এ leading zero বাদ যাবে
     - Colour: Column G | Keycode: Column I | Size: Column J
     - QTY ISSUE PACK ও QTY SHIPPER PACK Packing List-এর header থেকে শনাক্ত হবে
-    - Measurement: Packing List-এর Billistar/Measurement heading শনাক্ত করে সেই কলাম থেকেই মাপ নেওয়া হবে; Measurement heading না থাকলে মাপ ফাঁকা থাকবে।
+    - Measurement: Packing List-এর SIZE ও BLISTER QTY দিয়ে matching Style-এর Format-এর Measurement Table-এ মিল খুঁজে DIMENSION নেওয়া হবে; মিল না থাকলে ফাঁকা থাকবে।
     - Shipping Mark Format-এর DIMENSION label ও মূল Layout নির্ধারণ করবে Measurement কোথায় বসবে; Format-এর পুরোনো Dimension value কখনো Measurement source হিসেবে ব্যবহার হবে না।
     - Billistar-এ Measurement ফাঁকা থাকলে বা Format-এ DIMENSION ঘর না থাকলে ফাঁকা থাকবে; কোনো Default বা মনগড়া মাপ বসানো হবে না।
     - সফটওয়্যার Sheet-এর Row 42–43 header মিলিয়ে Quantity ও Measurement column শনাক্ত করবে; Measurement heading না থাকলে কোনো fixed column ধরে মাপ নেওয়া হবে না।
