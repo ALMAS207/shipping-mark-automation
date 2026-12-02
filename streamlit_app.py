@@ -556,9 +556,19 @@ def make_output(template_upload, records, qc_rows):
         return bool(exact and qty == float(value))
 
     def quantity_rule_column(sheet):
-        """Identify the Format table's quantity-rule column, avoiding unrelated numeric cells."""
+        """Find the quantity-rule column by scoring numeric rules only on rows
+        that actually contain a dimension value. This avoids confusing SIZE,
+        barcode, carton serial and other numeric columns with BLISTER QTY rules.
+        """
         scores = defaultdict(int)
         for row in sheet.iter_rows():
+            has_dimension = any(
+                isinstance(cell.value, str)
+                and re.search(r"\d+X\d+X\d+", cell.value.upper().replace(" ", ""))
+                for cell in row
+            )
+            if not has_dimension:
+                continue
             for cell in row:
                 value = text(cell.value).replace(" ", "")
                 if re.fullmatch(r"\d+(?:\.\d+)?-\d+(?:\.\d+)?", value):
