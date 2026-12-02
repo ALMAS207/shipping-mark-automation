@@ -422,10 +422,9 @@ def build_records(upload):
                     last[field] = cleaned
             issue = get_cell(rows, r, cols["issue"])
             shipper = get_cell(rows, r, cols["shipper"])
-            # Measurement source is the Packing List Billistar column only.
-            # If the Billistar has no detected Measurement heading, keep it blank.
-            raw_measurement = get_cell(rows, r, cols["measurement"]) if cols.get("measurement") else ""
-            measurement = "" if is_blank(raw_measurement) or is_ditto(raw_measurement) else clean_measurement(raw_measurement)
+            # DIMENSION is resolved later from the matching Style Format table
+            # using this Packing List row's SIZE and BLISTER QTY.
+            measurement = ""
             missing = [label for label, value in [
                 ("Colour", last["colour"]), ("Keycode", last["key"]), ("Size", last["size"]),
                 ("QTY ISSUE PACK", issue), ("QTY SHIPPER PACK", shipper)
@@ -665,8 +664,8 @@ def make_output(template_upload, records, qc_rows):
                                          horizontal=current.horizontal)
         return True
 
-    # The uploaded Format controls the label layout and DIMENSION field placement.
-    # Measurement values must come only from the Packing List Billistar.
+    # The uploaded Format controls both DIMENSION placement and the SIZE/BLISTER QTY
+    # measurement lookup rules. Never substitute a Packing List dimension or a default.
     format_bases = {}
     format_orders = set()
     destination_bases = {}
@@ -1136,7 +1135,7 @@ with st.expander("Software-এর নিয়ম / Automatic Column Mapping", expa
     - QTY ISSUE PACK ও QTY SHIPPER PACK Packing List-এর header থেকে শনাক্ত হবে
     - Measurement: Packing List-এর SIZE ও BLISTER QTY দিয়ে matching Style-এর Format-এর Measurement Table-এ মিল খুঁজে DIMENSION নেওয়া হবে; মিল না থাকলে ফাঁকা থাকবে।
     - Shipping Mark Format-এর DIMENSION label ও মূল Layout নির্ধারণ করবে Measurement কোথায় বসবে; Format-এর পুরোনো Dimension value কখনো Measurement source হিসেবে ব্যবহার হবে না।
-    - Billistar-এ Measurement ফাঁকা থাকলে বা Format-এ DIMENSION ঘর না থাকলে ফাঁকা থাকবে; কোনো Default বা মনগড়া মাপ বসানো হবে না।
+    - SIZE ও BLISTER QTY অনুযায়ী Format-এর Measurement Table-এ মিল না থাকলে DIMENSION ফাঁকা থাকবে; কোনো Default বা মনগড়া মাপ বসানো হবে না।
     - সফটওয়্যার Sheet-এর Row 42–43 header মিলিয়ে Quantity ও Measurement column শনাক্ত করবে; Measurement heading না থাকলে কোনো fixed column ধরে মাপ নেওয়া হবে না।
     - Ditto mark (") আগের Colour / Keycode / Size value বহন করবে
     - Carton Number 001 / 1 / 1.0, leading/trailing spaces স্বয়ংক্রিয়ভাবে normalize হবে; auto-fix QC REPORT-এ log হবে
