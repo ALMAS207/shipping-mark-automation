@@ -12,7 +12,7 @@ from openpyxl.drawing.image import Image as XLImage
 from openpyxl.styles import Font, PatternFill, Alignment, Border, Side
 from openpyxl.utils.cell import range_boundaries
 
-st.set_page_config(page_title="Shipping Mark Automation Pro", page_icon="📦", layout="wide")
+st.set_page_config(page_title="Shipping Mark | Automation Pro", page_icon="📦", layout="wide")
 
 # Visual-only styling: Design 3 sidebar dashboard. Excel generation and print layout logic are untouched.
 st.markdown("""
@@ -1189,7 +1189,7 @@ st.markdown("""
     </div>
   </div>
 </div>
-<div class="sm-footer"><div>▥ &nbsp; Shipping Mark Automation Pro</div><span>Automate Your Shipping Mark Process</span><span>Made for Garment Industry</span></div>
+<div class="sm-footer"><div>▥ &nbsp; <b>Shipping Mark</b><br><span>Automation Pro</span></div><span>Automate Your Shipping Mark Process</span><span>Made for Garment Industry</span></div>
 """, unsafe_allow_html=True)
 
 
