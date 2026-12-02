@@ -722,19 +722,41 @@ def make_output(template_upload, records, qc_rows):
             formula_column, formula_row = dimension_formula_reference(candidate)
             format_pack_qty = pack_key(labelled_value(data_sheet, "QTY SHIPPER PACK"))
             rule_column = quantity_rule_column(candidate)
-            if format_size and formula_column and formula_row:
-                # Keep the rule and measurement from THIS numbered Format sheet.
-                # Different sheets can use different formula columns (for example F/G).
-                # Read the quantity rule only from the detected rule column, never
-                # from carton serials, keycodes or other numeric cells on that row.
-                format_qty_rule = format_qty_rule_on_row(candidate, formula_row, rule_column)
-                format_dimension = clean_measurement(
-                    candidate[f"{formula_column}{formula_row}"].value
-                )
+
+            # Universal Format-driven extraction:
+            # First honour the Format sheet's own DIMENSION formula reference.
+            # If a style uses a different table layout and has no such formula,
+            # discover rows by locating a quantity rule beside a dimension value.
+            extracted_rules = []
+            if format_size and rule_column:
+                if formula_column and formula_row:
+                    format_qty_rule = format_qty_rule_on_row(candidate, formula_row, rule_column)
+                    format_dimension = clean_measurement(
+                        candidate[f"{formula_column}{formula_row}"].value
+                    )
+                    if format_qty_rule and re.search(r"\\d+X\\d+X\\d+", format_dimension.upper().replace(" ", "")):
+                        extracted_rules.append((formula_row, format_qty_rule, format_dimension))
+                if not extracted_rules:
+                    for table_row in range(1, candidate.max_row + 1):
+                        format_qty_rule = format_qty_rule_on_row(candidate, table_row, rule_column)
+                        if not format_qty_rule:
+                            continue
+                        row_dimensions = []
+                        for table_cell in candidate[table_row]:
+                            if table_cell.column == rule_column:
+                                continue
+                            cleaned = clean_measurement(table_cell.value)
+                            if cleaned and re.search(r"\\d+X\\d+X\\d+", cleaned.upper().replace(" ", "")):
+                                row_dimensions.append(cleaned)
+                        # Do not guess if a row contains multiple possible dimensions.
+                        if len(set(row_dimensions)) == 1:
+                            extracted_rules.append((table_row, format_qty_rule, row_dimensions[0]))
+
+            for table_row, format_qty_rule, format_dimension in extracted_rules:
                 rule_record = {
                     "destination": dest,
-                    "column": formula_column,
-                    "row": formula_row,
+                    "column": formula_column or "",
+                    "row": table_row,
                     "pack_qty": format_pack_qty,
                     "qty_rule": format_qty_rule,
                     "measurement": format_dimension,
