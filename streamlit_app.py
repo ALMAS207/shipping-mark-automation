@@ -816,6 +816,13 @@ def make_output(template_upload, records, qc_rows):
                 return values
             for search_dest in destinations_to_search:
                 for rule in dimension_rules_by_size.get((search_dest, style_key, size_key), []):
+                    # The Format sheet's own SIZE and QTY SHIPPER PACK must
+                    # agree with the Packing List before its measurement table
+                    # can be considered. This prevents borrowing a dimension
+                    # from a different blister-pack configuration.
+                    format_pack_qty = rule.get("pack_qty", "")
+                    if format_pack_qty and format_pack_qty != pack_key(rec.get("shipper", "")):
+                        continue
                     if not qty_in_range(rule.get("qty_rule"), blister_qty_number):
                         continue
                     value = clean_measurement(rule.get("measurement", ""))
@@ -1087,7 +1094,7 @@ st.markdown("""
 """, unsafe_allow_html=True)
 
 with st.expander("কাজের নিয়ম ও গুরুত্বপূর্ণ তথ্য", expanded=False):
-    st.markdown("একসঙ্গে একাধিক Style-এর আলাদা Packing List ও আলাদা Shipping Mark Format Upload করুন। Software শুধু Style No. মিলিয়ে pair করবে; Packing List ও Format-এর Order No. আলাদা হলেও Format reject করবে না। Output-এ Packing List-এর Order No. বসবে এবং QC REPORT-এ এই নিয়ম দেখাবে। প্রতিটি Style-এর Excel একটি ZIP ফাইলে দেবে। Carton range-এ 001 / 1 / 1.0 এবং cell-এর extra space থাকলেও চিনবে; Colour/Keycode/Size-এর বাইরের space স্বয়ংক্রিয়ভাবে পরিষ্কার করবে। Auto-fix করা বিষয় QC REPORT-এ লিখবে। Sheet name-এ SYDNEY, AU SYDNEY, NZ AUCKLAND বা extra space থাকলেও চিনবে। Carton সংখ্যা fixed নয়—Packing List-এর range থেকে যত Carton পাওয়া যাবে তত Label তৈরি হবে। Summary count থাকলে তার সঙ্গে মিলিয়ে দেখা হবে; অমিল হলে readable carton ranges generate হবে এবং QC REPORT-এ REVIEW warning দেখাবে। AU ও NZ Destination Master Sheet-ও output-এ থাকবে। নতুন Style-এর আলাদা numbered sheet না থাকলেও একই Destination-এর Master Layout ব্যবহার করে Shipping Mark তৈরি হবে; QC REPORT-এ fallback sheet-এর নাম থাকবে। Packing List-এর SIZE ও BLISTER QTY অনুসরণ করে matching Style-এর Shipping Mark Format-এর Measurement Table থেকে DIMENSION নেওয়া হবে। Format-এর range/exact value-তে মিল না থাকলে Measurement ফাঁকা থাকবে; কোনো Default Measurement ব্যবহার হবে না। শুধু Dimension-এর শেষ মাপ 10 CM বা 13 CM হলে Shipping Mark 10% ছোট print scale-এ হবে, অন্য সব Measurement-এর print scale অপরিবর্তিত থাকবে।")
+    st.markdown("একসঙ্গে একাধিক Style-এর আলাদা Packing List ও আলাদা Shipping Mark Format Upload করুন। Software শুধু Style No. মিলিয়ে pair করবে; Packing List ও Format-এর Order No. আলাদা হলেও Format reject করবে না। Output-এ Packing List-এর Order No. বসবে এবং QC REPORT-এ এই নিয়ম দেখাবে। প্রতিটি Style-এর Excel একটি ZIP ফাইলে দেবে। Carton range-এ 001 / 1 / 1.0 এবং cell-এর extra space থাকলেও চিনবে; Colour/Keycode/Size-এর বাইরের space স্বয়ংক্রিয়ভাবে পরিষ্কার করবে। Auto-fix করা বিষয় QC REPORT-এ লিখবে। Sheet name-এ SYDNEY, AU SYDNEY, NZ AUCKLAND বা extra space থাকলেও চিনবে। Carton সংখ্যা fixed নয়—Packing List-এর range থেকে যত Carton পাওয়া যাবে তত Label তৈরি হবে। Summary count থাকলে তার সঙ্গে মিলিয়ে দেখা হবে; অমিল হলে readable carton ranges generate হবে এবং QC REPORT-এ REVIEW warning দেখাবে। AU ও NZ Destination Master Sheet-ও output-এ থাকবে। নতুন Style-এর আলাদা numbered sheet না থাকলেও একই Destination-এর Master Layout ব্যবহার করে Shipping Mark তৈরি হবে; QC REPORT-এ fallback sheet-এর নাম থাকবে। Packing List-এর SIZE ও BLISTER QTY-এর সঙ্গে Format sheet-এর নিজস্ব SIZE ও QTY SHIPPER PACK হুবহু মিলিয়ে, তারপর সেই Format-এর Measurement Table-এর matching quantity rule থেকে DIMENSION নেওয়া হবে। Format-এর range/exact value-তে মিল না থাকলে Measurement ফাঁকা থাকবে; কোনো Default Measurement ব্যবহার হবে না। শুধু Dimension-এর শেষ মাপ 10 CM বা 13 CM হলে Shipping Mark 10% ছোট print scale-এ হবে, অন্য সব Measurement-এর print scale অপরিবর্তিত থাকবে।")
 upload_col1, upload_col2 = st.columns(2, gap="large")
 with upload_col1:
     packing_files = st.file_uploader(
@@ -1204,7 +1211,7 @@ with st.expander("Software-এর নিয়ম / Automatic Column Mapping", expa
     - Carton Range: Column A–B, Row 44 থেকে; 001 / 1 / 1.0 numeric text গ্রহণযোগ্য, output-এ leading zero বাদ যাবে
     - Colour: Column G | Keycode: Column I | Size: Column J
     - QTY ISSUE PACK ও QTY SHIPPER PACK Packing List-এর header থেকে শনাক্ত হবে
-    - Measurement: Packing List-এর SIZE ও BLISTER QTY দিয়ে matching Style-এর Format-এর Measurement Table-এ মিল খুঁজে DIMENSION নেওয়া হবে; মিল না থাকলে ফাঁকা থাকবে।
+    - Measurement: Packing List-এর SIZE ও BLISTER QTY-এর সঙ্গে Format sheet-এর SIZE ও QTY SHIPPER PACK মিলিয়ে, সেই sheet-এর matching Measurement Rule থেকে DIMENSION নেওয়া হবে; মিল না থাকলে ফাঁকা থাকবে।
     - Shipping Mark Format-এর DIMENSION label ও মূল Layout নির্ধারণ করবে Measurement কোথায় বসবে; Format-এর পুরোনো Dimension value কখনো Measurement source হিসেবে ব্যবহার হবে না।
     - SIZE ও BLISTER QTY অনুযায়ী Format-এর Measurement Table-এ মিল না থাকলে DIMENSION ফাঁকা থাকবে; কোনো Default বা মনগড়া মাপ বসানো হবে না।
     - সফটওয়্যার Sheet-এর Row 42–43 header মিলিয়ে Quantity ও Measurement column শনাক্ত করবে; Measurement heading না থাকলে কোনো fixed column ধরে মাপ নেওয়া হবে না।
