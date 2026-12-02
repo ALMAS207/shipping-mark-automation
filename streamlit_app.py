@@ -779,21 +779,33 @@ def make_output(template_upload, records, qc_rows):
                     matching_rules.append((abs(pack_qty_number - blister_qty_number), rule))
         measurement = ""
         if matching_rules:
-            matching_rules.sort(key=lambda item: item[0])
-            best_distance = matching_rules[0][0]
-            best_rules = [
-                rule for distance, rule in matching_rules
-                if distance == best_distance
-            ]
-            # If equally suitable Format sheets prescribe different dimensions,
-            # do not guess: leave DIMENSION blank for manual QC.
-            best_measurements = {
+            # First accept a measurement when every matching colour/sheet for
+            # this same Destination + Style + SIZE + BLISTER QTY agrees.
+            # This lets another colour's matching Format rule fill a blank
+            # without tying the result to the current colour's numbered sheet.
+            all_matching_measurements = {
                 clean_measurement(rule.get("measurement", ""))
-                for rule in best_rules
+                for _, rule in matching_rules
             }
-            best_measurements.discard("")
-            if len(best_measurements) == 1:
-                measurement = best_measurements.pop()
+            all_matching_measurements.discard("")
+            if len(all_matching_measurements) == 1:
+                measurement = all_matching_measurements.pop()
+            else:
+                # If the matching Format sheets disagree, use the closest
+                # QTY SHIPPER PACK candidate only when that best match is unique.
+                matching_rules.sort(key=lambda item: item[0])
+                best_distance = matching_rules[0][0]
+                best_rules = [
+                    rule for distance, rule in matching_rules
+                    if distance == best_distance
+                ]
+                best_measurements = {
+                    clean_measurement(rule.get("measurement", ""))
+                    for rule in best_rules
+                }
+                best_measurements.discard("")
+                if len(best_measurements) == 1:
+                    measurement = best_measurements.pop()
         if labelled_cell(master, "DIMENSION") is None:
             measurement = ""
 
