@@ -734,7 +734,7 @@ def make_output(template_upload, records, qc_rows):
                     format_dimension = clean_measurement(
                         candidate[f"{formula_column}{formula_row}"].value
                     )
-                    if format_qty_rule and re.search(r"\\d+X\\d+X\\d+", format_dimension.upper().replace(" ", "")):
+                    if format_qty_rule and re.search(r"\d+X\d+X\d+", format_dimension.upper().replace(" ", "")):
                         extracted_rules.append((formula_row, format_qty_rule, format_dimension))
                 if not extracted_rules:
                     for table_row in range(1, candidate.max_row + 1):
@@ -746,7 +746,7 @@ def make_output(template_upload, records, qc_rows):
                             if table_cell.column == rule_column:
                                 continue
                             cleaned = clean_measurement(table_cell.value)
-                            if cleaned and re.search(r"\\d+X\\d+X\\d+", cleaned.upper().replace(" ", "")):
+                            if cleaned and re.search(r"\d+X\d+X\d+", cleaned.upper().replace(" ", "")):
                                 row_dimensions.append(cleaned)
                         # Do not guess if a row contains multiple possible dimensions.
                         if len(set(row_dimensions)) == 1:
