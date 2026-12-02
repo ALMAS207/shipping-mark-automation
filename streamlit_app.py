@@ -685,10 +685,19 @@ def make_output(template_upload, records, qc_rows):
             formula_column, formula_row = dimension_formula_reference(candidate)
             format_pack_qty = pack_key(labelled_value(data_sheet, "QTY SHIPPER PACK"))
             if format_size and formula_column and formula_row:
+                # Keep the rule and measurement from THIS numbered Format sheet.
+                # Different sheets can use different formula columns (for example F/G)
+                # even when SIZE and BLISTER QTY ranges are identical.
+                format_qty_rule = format_qty_rule_on_row(candidate, formula_row)
+                format_dimension = clean_measurement(
+                    candidate[f"{formula_column}{formula_row}"].value
+                )
                 dimension_rules_by_size[(dest, style_key, format_size)].append({
                     "column": formula_column,
                     "row": formula_row,
                     "pack_qty": format_pack_qty,
+                    "qty_rule": format_qty_rule,
+                    "measurement": format_dimension,
                 })
         if format_order:
             format_orders.add(format_order)
@@ -760,21 +769,31 @@ def make_output(template_upload, records, qc_rows):
         matching_rules = []
         if blister_qty_number is not None:
             for rule in candidate_rules:
-                range_value = format_qty_rule_on_row(master, rule["row"])
-                # A candidate is valid only when its own selected formula row
-                # corresponds to the Packing List BLISTER QTY in the Format table.
-                if qty_in_range(range_value, blister_qty_number):
+                # Match the Packing List BLISTER QTY against the range/exact
+                # quantity stored on that same numbered Format sheet.
+                if qty_in_range(rule.get("qty_rule"), blister_qty_number):
                     try:
                         pack_qty_number = float(rule["pack_qty"])
                     except (TypeError, ValueError):
                         pack_qty_number = float("inf")
                     matching_rules.append((abs(pack_qty_number - blister_qty_number), rule))
+        measurement = ""
         if matching_rules:
             matching_rules.sort(key=lambda item: item[0])
-            dimension_column = matching_rules[0][1]["column"]
-            measurement = measurement_from_format(master, rec.get("shipper", ""), dimension_column)
-        else:
-            measurement = ""
+            best_distance = matching_rules[0][0]
+            best_rules = [
+                rule for distance, rule in matching_rules
+                if distance == best_distance
+            ]
+            # If equally suitable Format sheets prescribe different dimensions,
+            # do not guess: leave DIMENSION blank for manual QC.
+            best_measurements = {
+                clean_measurement(rule.get("measurement", ""))
+                for rule in best_rules
+            }
+            best_measurements.discard("")
+            if len(best_measurements) == 1:
+                measurement = best_measurements.pop()
         if labelled_cell(master, "DIMENSION") is None:
             measurement = ""
 
@@ -874,7 +893,7 @@ def make_output(template_upload, records, qc_rows):
     report.append(["Destination ও Style", "ঠিক আছে", "সম্ভব হলে নির্দিষ্ট Style-এর Layout ব্যবহার হয়েছে; না থাকলে একই Destination-এর Master/Layout ব্যবহার হয়েছে।"])
     for fallback_dest, fallback_style, fallback_sheet in style_fallbacks:
         report.append(["নতুন Style-এর Layout", "তথ্য", f"{fallback_dest} / {fallback_style}: নির্দিষ্ট Style-এর Sheet না থাকায় '{fallback_sheet}' Layout ব্যবহার হয়েছে।"])
-    report.append(["কার্টন মাপের উৎস", "ঠিক আছে", "Packing List-এর BLISTER QTY দিয়ে matching Style-এর Shipping Mark Format-এর SIZE-ভিত্তিক Measurement Table থেকে DIMENSION নেওয়া হয়েছে। Format-এর range/exact value-এর সঙ্গে মিল না থাকলে Measurement ফাঁকা রাখা হয়েছে; কোনো Default Measurement ব্যবহার করা হয়নি।"])
+report.append(["কার্টন মাপের উৎস", "ঠিক আছে", "Packing List-এর SIZE ও BLISTER QTY অনুযায়ী matching Style-এর Shipping Mark Format-এর নিজস্ব SIZE/BLISTER QTY rule এবং সেই sheet-এর নির্ধারিত Measurement থেকে DIMENSION নেওয়া হয়েছে। Format-এর range/exact value-তে মিল না থাকলে বা একইভাবে মেলা Format rule-এ ভিন্ন Measurement থাকলে DIMENSION ফাঁকা রাখা হয়েছে; কোনো Default Measurement ব্যবহার করা হয়নি।"])
     report.append(["Master Sheet", "ঠিক আছে", f"মূল Destination Master Sheet রাখা হয়েছে: {len(master_sheets)}টি।"])
     report.append(["কার্টন মাপের দ্বন্দ্ব", "ঠিক আছে", "ব্যবহৃত Destination / Style / Qty অনুযায়ী পরস্পরবিরোধী মাপ পাওয়া যায়নি।"])
     report.append(["হ্যাঙ্গার লোগো ও প্রিন্ট বিন্যাস", "ঠিক আছে", "মূল Format-এর লোগোর আকার, অবস্থান এবং Print Settings অপরিবর্তিত রাখা হয়েছে।"])
