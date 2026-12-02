@@ -820,8 +820,13 @@ def make_output(template_upload, records, qc_rows):
                     # agree with the Packing List before its measurement table
                     # can be considered. This prevents borrowing a dimension
                     # from a different blister-pack configuration.
+                    # Universal rule for EVERY Style: a Format sheet is eligible
+                    # only when its own SIZE and QTY SHIPPER PACK both match the
+                    # Packing List. A missing Format pack quantity is not a safe
+                    # match, so never borrow that sheet's measurement.
                     format_pack_qty = rule.get("pack_qty", "")
-                    if format_pack_qty and format_pack_qty != pack_key(rec.get("shipper", "")):
+                    packing_pack_qty = pack_key(rec.get("shipper", ""))
+                    if not format_pack_qty or not packing_pack_qty or format_pack_qty != packing_pack_qty:
                         continue
                     if not qty_in_range(rule.get("qty_rule"), blister_qty_number):
                         continue
