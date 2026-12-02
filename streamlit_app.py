@@ -535,18 +535,26 @@ def make_output(template_upload, records, qc_rows):
             return None
         return min(matches, key=lambda cell: (cell.column, cell.row))
 
-    def dimension_formula_column(sheet):
-        """Read the dimension lookup column (e.g. F or G) from this format sheet's own formula."""
+    def dimension_formula_reference(sheet):
+        """Read the measurement-table cell reference from this Format sheet's DIMENSION formula."""
         label_cell = labelled_cell(sheet, "DIMENSION")
         if label_cell is None:
-            return None
+            return None, None
         for col in range(label_cell.column + 1, min(sheet.max_column, label_cell.column + 5) + 1):
             value = sheet.cell(label_cell.row, col).value
             if isinstance(value, str):
-                match = re.fullmatch(r"=\$?([A-Z]{1,3})\$?\d+", value.strip().upper())
+                match = re.fullmatch(r"=\$?([A-Z]{1,3})\$?(\d+)", value.strip().upper())
                 if match:
-                    return match.group(1)
-        return None
+                    return match.group(1), int(match.group(2))
+        return None, None
+
+    def qty_in_range(value, qty):
+        value = text(value).replace(" ", "")
+        match = re.fullmatch(r"(\d+(?:\.\d+)?)-(\d+(?:\.\d+)?)", value)
+        if match:
+            return float(match.group(1)) <= qty <= float(match.group(2))
+        exact = re.fullmatch(r"\d+(?:\.\d+)?", value)
+        return bool(exact and qty == float(value))
 
     def measurement_from_format(sheet, blister_qty, dimension_column):
         """Match Packing List BLISTER QTY to the range/exact-value table in this Style's Format."""
@@ -652,9 +660,9 @@ def make_output(template_upload, records, qc_rows):
     destination_bases = {}
     images_by_key = {}
     master_sheets = []
-    # Each numbered Format sheet carries its own SIZE and DIMENSION formula.
-    # Use those sheets to learn which measurement-table column belongs to each SIZE.
-    dimension_columns_by_size = defaultdict(list)
+    # Each numbered Format sheet carries its own SIZE, shipper-pack value and
+    # selected DIMENSION formula. These references define the Format's own rule.
+    dimension_rules_by_size = defaultdict(list)
 
     for candidate in wb.worksheets:
         data_sheet = data_wb[candidate.title]
@@ -663,9 +671,14 @@ def make_output(template_upload, records, qc_rows):
         format_order = text(labelled_value(data_sheet, "ORDER NO."))
         if dest and style_key:
             format_size = pack_key(labelled_value(data_sheet, "SIZE"))
-            formula_column = dimension_formula_column(candidate)
-            if format_size and formula_column:
-                dimension_columns_by_size[(dest, style_key, format_size)].append(formula_column)
+            formula_column, formula_row = dimension_formula_reference(candidate)
+            format_pack_qty = pack_key(labelled_value(data_sheet, "QTY SHIPPER PACK"))
+            if format_size and formula_column and formula_row:
+                dimension_rules_by_size[(dest, style_key, format_size)].append({
+                    "column": formula_column,
+                    "row": formula_row,
+                    "pack_qty": format_pack_qty,
+                })
         if format_order:
             format_orders.add(format_order)
         if dest:
@@ -728,9 +741,29 @@ def make_output(template_upload, records, qc_rows):
         # in this Style's own Shipping Mark Format measurement table. SIZE selects
         # the table's dimension column using the formulas embedded in the Format sheets.
         size_key = pack_key(rec.get("size", ""))
-        column_options = dimension_columns_by_size.get((dest, style_key, size_key), [])
-        dimension_column = Counter(column_options).most_common(1)[0][0] if column_options else dimension_formula_column(master)
-        measurement = measurement_from_format(master, rec.get("shipper", ""), dimension_column)
+        try:
+            blister_qty_number = float(text(rec.get("shipper", "")).replace(",", ""))
+        except (TypeError, ValueError):
+            blister_qty_number = None
+        candidate_rules = dimension_rules_by_size.get((dest, style_key, size_key), [])
+        matching_rules = []
+        if blister_qty_number is not None:
+            for rule in candidate_rules:
+                range_value = master.cell(rule["row"], 9).value
+                # A candidate is valid only when its own selected formula row
+                # corresponds to the Packing List BLISTER QTY in the Format table.
+                if qty_in_range(range_value, blister_qty_number):
+                    try:
+                        pack_qty_number = float(rule["pack_qty"])
+                    except (TypeError, ValueError):
+                        pack_qty_number = float("inf")
+                    matching_rules.append((abs(pack_qty_number - blister_qty_number), rule))
+        if matching_rules:
+            matching_rules.sort(key=lambda item: item[0])
+            dimension_column = matching_rules[0][1]["column"]
+            measurement = measurement_from_format(master, rec.get("shipper", ""), dimension_column)
+        else:
+            measurement = ""
         if labelled_cell(master, "DIMENSION") is None:
             measurement = ""
 
