@@ -353,7 +353,7 @@ def detect_columns(rows):
         found["size"] = found["key"] + 1
     # Verified 2026-11-05 AUS layout fallback; detected headings take priority.
     for key, col in {"colour": 7, "key": 9, "size": 10,
-                      "issue": 11, "shipper": 15, "measurement": 20}.items():
+                      "issue": 11, "shipper": 15}.items():
         found.setdefault(key, col)
     missing = [k for k in ("issue", "shipper", "colour", "key", "size") if k not in found]
     if missing:
@@ -421,9 +421,10 @@ def build_records(upload):
                     last[field] = cleaned
             issue = get_cell(rows, r, cols["issue"])
             shipper = get_cell(rows, r, cols["shipper"])
-            # Measurement is NOT read from the Packing List. It is matched
-            # later from the uploaded Shipping Mark Format by Style + Carton.
-            measurement = ""
+            # Measurement source is the Packing List Billistar column only.
+            # If the Billistar has no detected Measurement heading, keep it blank.
+            raw_measurement = get_cell(rows, r, cols["measurement"]) if cols.get("measurement") else ""
+            measurement = "" if is_blank(raw_measurement) or is_ditto(raw_measurement) else clean_measurement(raw_measurement)
             missing = [label for label, value in [
                 ("Colour", last["colour"]), ("Keycode", last["key"]), ("Size", last["size"]),
                 ("QTY ISSUE PACK", issue), ("QTY SHIPPER PACK", shipper)
@@ -603,30 +604,16 @@ def make_output(template_upload, records, qc_rows):
                                          horizontal=current.horizontal)
         return True
 
-    # Format workbook uses numbered carton sheets (e.g. SYDNEY_001),
-    # not sheets named "AU SYDNEY MASTER". Use B2 for destination and C6 for style.
-    format_measurements = {}
-    ambiguous_measurements = set()
-    global_measurements = {}
-    ambiguous_global_measurements = set()
-    # Per-carton lookup: the format workbook contains one sheet per carton.
-    # Prefer the same destination, then reuse an exact matching carton/qty
-    # measurement found on another destination sheet.
-    destination_carton_measurements = {}
-    ambiguous_destination_carton_measurements = set()
-    cross_destination_carton_measurements = {}
-    ambiguous_cross_destination_carton_measurements = set()
+    # The uploaded Format controls the label layout and DIMENSION field placement.
+    # Measurement values must come only from the Packing List Billistar.
     format_bases = {}
     format_orders = set()
-    # Destination-level fallback layout: new styles can reuse the destination master.
     destination_bases = {}
     images_by_key = {}
     master_sheets = []
 
     for candidate in wb.worksheets:
         data_sheet = data_wb[candidate.title]
-        # Customer formats may use numbered CARTON sheets with destination and
-        # labelled metadata in different rows/columns. Detect by cell labels/content.
         dest = sheet_destination(data_sheet)
         style_key = norm_key(labelled_value(data_sheet, "STYLE NO."))
         format_order = text(labelled_value(data_sheet, "ORDER NO."))
@@ -634,7 +621,6 @@ def make_output(template_upload, records, qc_rows):
             format_orders.add(format_order)
         if dest:
             current_base = destination_bases.get(dest)
-            title_key = norm_key(candidate.title)
             is_master_layout = is_destination_master_title(candidate.title, dest)
             current_is_master = (current_base is not None and
                 is_destination_master_title(current_base.title, dest))
@@ -644,49 +630,8 @@ def make_output(template_upload, records, qc_rows):
             master_sheets.append(candidate)
         if not dest or not style_key:
             continue
-        key = (dest, style_key)
-        format_bases.setdefault(key, candidate)
-
-        issue_key = pack_key(labelled_value(data_sheet, "QTY ISSUE PACK"))
-        blister_key = pack_key(labelled_value(data_sheet, "QTY SHIPPER PACK"))
-        measurement = clean_measurement(labelled_value(data_sheet, "DIMENSION"))
-        if issue_key and blister_key and measurement:
-            measure_key = (dest, issue_key, blister_key)
-            if measure_key in format_measurements and format_measurements[measure_key] != measurement:
-                ambiguous_measurements.add(measure_key)
-            else:
-                format_measurements[measure_key] = measurement
-            global_key = (issue_key, blister_key)
-            if global_key in global_measurements and global_measurements[global_key] != measurement:
-                ambiguous_global_measurements.add(global_key)
-            else:
-                global_measurements[global_key] = measurement
-
-            carton_key = pack_key(labelled_value(data_sheet, "CARTON NO."))
-            if carton_key:
-                destination_carton_key = (dest, issue_key, blister_key, carton_key)
-                if (destination_carton_key in destination_carton_measurements
-                        and destination_carton_measurements[destination_carton_key] != measurement):
-                    ambiguous_destination_carton_measurements.add(destination_carton_key)
-                else:
-                    destination_carton_measurements[destination_carton_key] = measurement
-
-                cross_destination_key = (issue_key, blister_key, carton_key)
-                if (cross_destination_key in cross_destination_carton_measurements
-                        and cross_destination_carton_measurements[cross_destination_key] != measurement):
-                    ambiguous_cross_destination_carton_measurements.add(cross_destination_key)
-                else:
-                    cross_destination_carton_measurements[cross_destination_key] = measurement
+        format_bases.setdefault((dest, style_key), candidate)
     data_wb.close()
-
-    for key in ambiguous_measurements:
-        format_measurements.pop(key, None)
-    for key in ambiguous_global_measurements:
-        global_measurements.pop(key, None)
-    for key in ambiguous_destination_carton_measurements:
-        destination_carton_measurements.pop(key, None)
-    for key in ambiguous_cross_destination_carton_measurements:
-        cross_destination_carton_measurements.pop(key, None)
 
     used_keys = list(dict.fromkeys((rec["dest"], norm_key(rec["style"])) for rec in records))
     base_by_key = {}
@@ -730,32 +675,11 @@ def make_output(template_upload, records, qc_rows):
         key = (dest, style_key)
         master = base_by_key[key]
 
-        issue_key = pack_key(rec["issue"])
-        blister_key = pack_key(rec["shipper"])
-        carton_key = pack_key(rec["carton"])
-        measure_key = (dest, issue_key, blister_key)
-        destination_carton_key = (dest, issue_key, blister_key, carton_key)
-        cross_destination_key = (issue_key, blister_key, carton_key)
-
-        # Measurement is optional: resolve only when a mapping is unambiguous.
-        # Never raise an error or insert a default dimension when it is missing.
-        measurement = ""
-        if destination_carton_key not in ambiguous_destination_carton_measurements:
-            measurement = destination_carton_measurements.get(destination_carton_key, "")
-
-        if not measurement and cross_destination_key not in ambiguous_cross_destination_carton_measurements:
-            measurement = cross_destination_carton_measurements.get(cross_destination_key, "")
-
-        if not measurement and measure_key not in ambiguous_measurements:
-            measurement = format_measurements.get(measure_key, "")
-
-        if not measurement:
-            global_key = (issue_key, blister_key)
-            if global_key not in ambiguous_global_measurements:
-                measurement = global_measurements.get(global_key, "")
-
-        # No matching/unique measurement? Keep C13 blank and continue creating labels.
-        measurement = measurement or ""
+        # Use only the Packing List Billistar measurement. The Format determines
+        # whether/where a DIMENSION field exists; it is never a source of values.
+        measurement = clean_measurement(rec.get("measurement", ""))
+        if labelled_cell(master, "DIMENSION") is None:
+            measurement = ""
 
         sh = wb.copy_worksheet(master)
         sheet_prefix = "NZ" if dest == "AUCKLAND" else dest[:3]
@@ -853,7 +777,7 @@ def make_output(template_upload, records, qc_rows):
     report.append(["Destination ও Style", "ঠিক আছে", "সম্ভব হলে নির্দিষ্ট Style-এর Layout ব্যবহার হয়েছে; না থাকলে একই Destination-এর Master/Layout ব্যবহার হয়েছে।"])
     for fallback_dest, fallback_style, fallback_sheet in style_fallbacks:
         report.append(["নতুন Style-এর Layout", "তথ্য", f"{fallback_dest} / {fallback_style}: নির্দিষ্ট Style-এর Sheet না থাকায় '{fallback_sheet}' Layout ব্যবহার হয়েছে।"])
-    report.append(["কার্টন মাপের উৎস", "ঠিক আছে", "আপলোড করা Format থেকে প্রথমে একই Destination + Carton No. + Issue Qty + Shipper/Blister Qty মিলিয়ে মাপ নেওয়া হয়েছে। না মিললে অন্য Destination-এ একই Carton ও Qty খোঁজা হয়েছে; এরপর একক/নিশ্চিত Qty mapping দেখা হয়েছে। নিশ্চিত মিল না থাকলে মাপ ফাঁকা থাকবে; কোনো Default মাপ বসানো হবে না।"])
+    report.append(["কার্টন মাপের উৎস", "ঠিক আছে", "Measurement শুধু Packing List-এর Billistar/Measurement কলাম থেকে নেওয়া হয়েছে। Shipping Mark Format-এর DIMENSION ঘর ও Layout অনুযায়ী বসানো হয়েছে। Billistar-এ মাপ না থাকলে বা Format-এ DIMENSION ঘর না থাকলে Measurement ফাঁকা রাখা হয়েছে; কোনো Default বা Format থেকে নেওয়া মাপ বসানো হয়নি।"])
     report.append(["Master Sheet", "ঠিক আছে", f"মূল Destination Master Sheet রাখা হয়েছে: {len(master_sheets)}টি।"])
     report.append(["কার্টন মাপের দ্বন্দ্ব", "ঠিক আছে", "ব্যবহৃত Destination / Style / Qty অনুযায়ী পরস্পরবিরোধী মাপ পাওয়া যায়নি।"])
     report.append(["হ্যাঙ্গার লোগো ও প্রিন্ট বিন্যাস", "ঠিক আছে", "মূল Format-এর লোগোর আকার, অবস্থান এবং Print Settings অপরিবর্তিত রাখা হয়েছে।"])
@@ -995,7 +919,7 @@ st.markdown("""
 """, unsafe_allow_html=True)
 
 with st.expander("কাজের নিয়ম ও গুরুত্বপূর্ণ তথ্য", expanded=False):
-    st.markdown("একসঙ্গে একাধিক Style-এর আলাদা Packing List ও আলাদা Shipping Mark Format Upload করুন। Software শুধু Style No. মিলিয়ে pair করবে; Packing List ও Format-এর Order No. আলাদা হলেও Format reject করবে না। Output-এ Packing List-এর Order No. বসবে এবং QC REPORT-এ এই নিয়ম দেখাবে। প্রতিটি Style-এর Excel একটি ZIP ফাইলে দেবে। Carton range-এ 001 / 1 / 1.0 এবং cell-এর extra space থাকলেও চিনবে; Colour/Keycode/Size-এর বাইরের space স্বয়ংক্রিয়ভাবে পরিষ্কার করবে। Auto-fix করা বিষয় QC REPORT-এ লিখবে। Sheet name-এ SYDNEY, AU SYDNEY, NZ AUCKLAND বা extra space থাকলেও চিনবে। Carton সংখ্যা fixed নয়—Packing List-এর range থেকে যত Carton পাওয়া যাবে তত Label তৈরি হবে। Summary count থাকলে তার সঙ্গে মিলিয়ে দেখা হবে; অমিল হলে readable carton ranges generate হবে এবং QC REPORT-এ REVIEW warning দেখাবে। AU ও NZ Destination Master Sheet-ও output-এ থাকবে। নতুন Style-এর আলাদা numbered sheet না থাকলেও একই Destination-এর Master Layout ব্যবহার করে Shipping Mark তৈরি হবে; QC REPORT-এ fallback sheet-এর নাম থাকবে। Measurement Format-এ প্রথমে Carton No. + Style + Issue Qty + Blister Qty একই Destination-এ মিলবে; শুধু Dimension-এর শেষ মাপ 10 CM বা 13 CM হলে Shipping Mark 10% ছোট print scale-এ হবে, অন্য সব Measurement-এর print scale অপরিবর্তিত থাকবে; না পেলে Sydney/Brisbane/Perth-সহ অন্য Destination sheet-এ একই Carton ও Qty খুঁজবে। কোনো exact/unique mapping না থাকলে Measurement ফাঁকা থাকবে; Generate চলবে।")
+    st.markdown("একসঙ্গে একাধিক Style-এর আলাদা Packing List ও আলাদা Shipping Mark Format Upload করুন। Software শুধু Style No. মিলিয়ে pair করবে; Packing List ও Format-এর Order No. আলাদা হলেও Format reject করবে না। Output-এ Packing List-এর Order No. বসবে এবং QC REPORT-এ এই নিয়ম দেখাবে। প্রতিটি Style-এর Excel একটি ZIP ফাইলে দেবে। Carton range-এ 001 / 1 / 1.0 এবং cell-এর extra space থাকলেও চিনবে; Colour/Keycode/Size-এর বাইরের space স্বয়ংক্রিয়ভাবে পরিষ্কার করবে। Auto-fix করা বিষয় QC REPORT-এ লিখবে। Sheet name-এ SYDNEY, AU SYDNEY, NZ AUCKLAND বা extra space থাকলেও চিনবে। Carton সংখ্যা fixed নয়—Packing List-এর range থেকে যত Carton পাওয়া যাবে তত Label তৈরি হবে। Summary count থাকলে তার সঙ্গে মিলিয়ে দেখা হবে; অমিল হলে readable carton ranges generate হবে এবং QC REPORT-এ REVIEW warning দেখাবে। AU ও NZ Destination Master Sheet-ও output-এ থাকবে। নতুন Style-এর আলাদা numbered sheet না থাকলেও একই Destination-এর Master Layout ব্যবহার করে Shipping Mark তৈরি হবে; QC REPORT-এ fallback sheet-এর নাম থাকবে। Measurement Packing List-এর Billistar/Measurement কলাম থেকে নেওয়া হবে এবং Shipping Mark Format-এর DIMENSION ঘর ও Layout অনুযায়ী বসবে। Billistar-এ মাপ না থাকলে বা Format-এ DIMENSION ঘর না থাকলে Measurement ফাঁকা থাকবে; কোনো Default বা Format-এর পুরোনো Dimension value ব্যবহার হবে না। শুধু Dimension-এর শেষ মাপ 10 CM বা 13 CM হলে Shipping Mark 10% ছোট print scale-এ হবে, অন্য সব Measurement-এর print scale অপরিবর্তিত থাকবে।")
 upload_col1, upload_col2 = st.columns(2, gap="large")
 with upload_col1:
     packing_files = st.file_uploader(
@@ -1102,7 +1026,7 @@ st.markdown("""
 
 
 st.divider()
-st.caption("প্রতিদিন নতুন Order-এর Packing List (.XLS/.XLSX/.XLSM) এবং Shipping Mark Format (.XLSX) Upload করলেই তৈরি হবে। Destination sheet-এর নামের extra space, slash, hyphen এবং AU prefix উপেক্ষা হবে; Carton range-এ 001 / 1 / 1.0 numeric text গ্রহণযোগ্য এবং output carton number-এ leading zero বাদ যাবে; Format-এর numbered sheet থেকে Destination + Style অনুযায়ী layout এবং Blister Qty অনুযায়ী Measurement নেওয়া হবে।")
+st.caption("প্রতিদিন নতুন Order-এর Packing List (.XLS/.XLSX/.XLSM) এবং Shipping Mark Format (.XLSX) Upload করলেই তৈরি হবে। Destination sheet-এর নামের extra space, slash, hyphen এবং AU prefix উপেক্ষা হবে; Carton range-এ 001 / 1 / 1.0 numeric text গ্রহণযোগ্য এবং output carton number-এ leading zero বাদ যাবে; Measurement Packing List-এর Billistar থেকে নিয়ে Format-এর DIMENSION ঘর ও Layout অনুযায়ী বসানো হবে।")
 st.caption("AU SYDNEY এবং NZ AUCKLAND master sheet-সহ Format-এর সব প্রাসঙ্গিক Destination Master Sheet output-এ রাখা হবে; Carton label-গুলো Master Layout থেকে তৈরি হবে।")
 
 with st.expander("Software-এর নিয়ম / Automatic Column Mapping", expanded=True):
@@ -1112,10 +1036,10 @@ with st.expander("Software-এর নিয়ম / Automatic Column Mapping", expa
     - Carton Range: Column A–B, Row 44 থেকে; 001 / 1 / 1.0 numeric text গ্রহণযোগ্য, output-এ leading zero বাদ যাবে
     - Colour: Column G | Keycode: Column I | Size: Column J
     - QTY ISSUE PACK ও QTY SHIPPER PACK Packing List-এর header থেকে শনাক্ত হবে
-    - Measurement Format: D15 (Carton No.), C8 (QTY ISSUE PACK), C9 (QTY SHIPPER PACK/Blister), C13 (Dimension); rule is read from each uploaded Style Format and is not hardcoded to a particular Style
-    - Measurement selection: প্রতিটি Style-এর নিজস্ব uploaded Format থেকে নিয়ম পড়বে; প্রথমে একই Destination + Carton No. + Issue Qty + Shipper Qty, এরপর অন্য Destination-এ একই Carton No. + Qty, শেষে Format-এর unique Qty mapping নেবে। Style hardcode করা নেই; নতুন Style-এর Format-এর নিয়মও একইভাবে পড়বে। কোনো unique match না থাকলে Measurement blank থাকবে এবং Shipping Mark তৈরি চলবে
-    - একাধিক ভিন্ন Measurement থাকলে বা কোনো match না পেলে Measurement blank থাকবে; Shipping Mark generation বন্ধ হবে না
-    - সফটওয়্যার Sheet-এর Row 42–43 header মিলিয়ে Quantity ও Measurement column শনাক্ত করবে; উপরের mapping এই Packing List-এর যাচাইকৃত নিয়ম
+    - Measurement: Packing List-এর Billistar/Measurement heading শনাক্ত করে সেই কলাম থেকেই মাপ নেওয়া হবে; Measurement heading না থাকলে মাপ ফাঁকা থাকবে।
+    - Shipping Mark Format-এর DIMENSION label ও মূল Layout নির্ধারণ করবে Measurement কোথায় বসবে; Format-এর পুরোনো Dimension value কখনো Measurement source হিসেবে ব্যবহার হবে না।
+    - Billistar-এ Measurement ফাঁকা থাকলে বা Format-এ DIMENSION ঘর না থাকলে ফাঁকা থাকবে; কোনো Default বা মনগড়া মাপ বসানো হবে না।
+    - সফটওয়্যার Sheet-এর Row 42–43 header মিলিয়ে Quantity ও Measurement column শনাক্ত করবে; Measurement heading না থাকলে কোনো fixed column ধরে মাপ নেওয়া হবে না।
     - Ditto mark (") আগের Colour / Keycode / Size value বহন করবে
     - Carton Number 001 / 1 / 1.0, leading/trailing spaces স্বয়ংক্রিয়ভাবে normalize হবে; auto-fix QC REPORT-এ log হবে
     - Critical missing data, invalid range, duplicate carton বা carton summary mismatch থাকলে ভুল Label না বানিয়ে Generate বন্ধ হবে
