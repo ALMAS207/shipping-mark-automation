@@ -688,6 +688,9 @@ def make_output(template_upload, records, qc_rows):
     # Each numbered Format sheet carries its own SIZE, shipper-pack value and
     # selected DIMENSION formula. These references define the Format's own rule.
     dimension_rules_by_size = defaultdict(list)
+    # Cross-destination fallback: same Style + SIZE + BLISTER QTY may use
+    # a measurement defined in any of the four AU port Format sections.
+    dimension_rules_any_port = defaultdict(list)
 
     for candidate in wb.worksheets:
         data_sheet = data_wb[candidate.title]
@@ -706,13 +709,16 @@ def make_output(template_upload, records, qc_rows):
                 format_dimension = clean_measurement(
                     candidate[f"{formula_column}{formula_row}"].value
                 )
-                dimension_rules_by_size[(dest, style_key, format_size)].append({
+                rule_record = {
+                    "destination": dest,
                     "column": formula_column,
                     "row": formula_row,
                     "pack_qty": format_pack_qty,
                     "qty_rule": format_qty_rule,
                     "measurement": format_dimension,
-                })
+                }
+                dimension_rules_by_size[(dest, style_key, format_size)].append(rule_record)
+                dimension_rules_any_port[(style_key, format_size)].append(rule_record)
         if format_order:
             format_orders.add(format_order)
         if dest:
@@ -783,15 +789,43 @@ def make_output(template_upload, records, qc_rows):
         matching_rules = []
         if blister_qty_number is not None:
             for rule in candidate_rules:
-                # Match the Packing List BLISTER QTY against the range/exact
-                # quantity stored on that same numbered Format sheet.
+                # First search this destination's own Format rules.
                 if qty_in_range(rule.get("qty_rule"), blister_qty_number):
                     try:
                         pack_qty_number = float(rule["pack_qty"])
                     except (TypeError, ValueError):
                         pack_qty_number = float("inf")
                     matching_rules.append((abs(pack_qty_number - blister_qty_number), rule))
-        measurement = ""
+
+        # If this port has no matching rule for the exact Style + SIZE +
+        # BLISTER QTY, search the same Style + SIZE in all four AU ports.
+        # Only borrow a value actually defined by another port's Format.
+        borrowed_from_other_port = False
+        if not matching_rules and blister_qty_number is not None and dest in {"SYDNEY", "MELBOURNE", "BRISBANE", "PERTH"}:
+            cross_port_matches = []
+            for rule in dimension_rules_any_port.get((style_key, size_key), []):
+                if rule.get("destination") != dest and qty_in_range(rule.get("qty_rule"), blister_qty_number):
+                    value = clean_measurement(rule.get("measurement", ""))
+                    if value:
+                        cross_port_matches.append(rule)
+            # Give each other port one vote, so a port with many template
+            # sheets cannot outweigh the others merely by having more sheets.
+            measurements_by_port = defaultdict(set)
+            for rule in cross_port_matches:
+                measurements_by_port[rule["destination"]].add(clean_measurement(rule["measurement"]))
+            votes = defaultdict(int)
+            for port_measurements in measurements_by_port.values():
+                if len(port_measurements) == 1:
+                    votes[next(iter(port_measurements))] += 1
+            if votes:
+                top_votes = max(votes.values())
+                winners = [value for value, count in votes.items() if count == top_votes]
+                if len(winners) == 1:
+                    measurement = winners[0]
+                    borrowed_from_other_port = True
+
+        if not borrowed_from_other_port:
+            measurement = ""
         if matching_rules:
             # First accept a measurement when every matching colour/sheet for
             # this same Destination + Style + SIZE + BLISTER QTY agrees.
