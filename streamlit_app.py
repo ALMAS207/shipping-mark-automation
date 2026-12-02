@@ -789,84 +789,53 @@ def make_output(template_upload, records, qc_rows):
         key = (dest, style_key)
         master = base_by_key[key]
 
-        # Universal rule: Packing List BLISTER QTY selects the matching range/value
-        # in this Style's own Shipping Mark Format measurement table. SIZE selects
-        # the table's dimension column using the formulas embedded in the Format sheets.
+        # Universal priority:
+        # 1) Search the current Port first for the same Style + SIZE + BLISTER QTY.
+        # 2) Only if it has no usable measurement, search the other AU ports.
+        # Colour is deliberately not part of the key: any colour may supply the rule.
+        # When sources disagree, use the majority measurement; a tie is ambiguous.
         size_key = pack_key(rec.get("size", ""))
         try:
             blister_qty_number = float(text(rec.get("shipper", "")).replace(",", ""))
         except (TypeError, ValueError):
             blister_qty_number = None
-        candidate_rules = dimension_rules_by_size.get((dest, style_key, size_key), [])
-        matching_rules = []
-        if blister_qty_number is not None:
-            for rule in candidate_rules:
-                # First search this destination's own Format rules.
-                if qty_in_range(rule.get("qty_rule"), blister_qty_number):
-                    try:
-                        pack_qty_number = float(rule["pack_qty"])
-                    except (TypeError, ValueError):
-                        pack_qty_number = float("inf")
-                    matching_rules.append((abs(pack_qty_number - blister_qty_number), rule))
 
-        # If this port has no matching rule for the exact Style + SIZE +
-        # BLISTER QTY, search the same Style + SIZE in all four AU ports.
-        # Only borrow a value actually defined by another port's Format.
-        borrowed_from_other_port = False
-        has_local_measurement = any(clean_measurement(rule.get("measurement", "")) for _, rule in matching_rules)
-        if not has_local_measurement and blister_qty_number is not None and dest in {"SYDNEY", "MELBOURNE", "BRISBANE", "PERTH"}:
-            cross_port_matches = []
-            for rule in dimension_rules_any_port.get((style_key, size_key), []):
-                if rule.get("destination") != dest and qty_in_range(rule.get("qty_rule"), blister_qty_number):
+        def matching_measurements(destinations_to_search):
+            values = []
+            if blister_qty_number is None:
+                return values
+            for search_dest in destinations_to_search:
+                for rule in dimension_rules_by_size.get((search_dest, style_key, size_key), []):
+                    if not qty_in_range(rule.get("qty_rule"), blister_qty_number):
+                        continue
                     value = clean_measurement(rule.get("measurement", ""))
-                    if value:
-                        cross_port_matches.append(rule)
-            # Give each other port one vote, so a port with many template
-            # sheets cannot outweigh the others merely by having more sheets.
-            measurements_by_port = defaultdict(set)
-            for rule in cross_port_matches:
-                measurements_by_port[rule["destination"]].add(clean_measurement(rule["measurement"]))
-            votes = defaultdict(int)
-            for port_measurements in measurements_by_port.values():
-                if len(port_measurements) == 1:
-                    votes[next(iter(port_measurements))] += 1
-            if votes:
-                top_votes = max(votes.values())
-                winners = [value for value, count in votes.items() if count == top_votes]
+                    if value and re.search(r"\\d+X\\d+X\\d+", value.upper().replace(" ", "")):
+                        values.append(value)
+            return values
+
+        # Current Port first. Do not mix in other ports if this Port has a
+        # reliable majority (including a single matching source).
+        local_values = matching_measurements([dest])
+        local_counts = Counter(local_values)
+        measurement = ""
+        if local_counts:
+            top_count = max(local_counts.values())
+            winners = [value for value, count in local_counts.items() if count == top_count]
+            if len(winners) == 1:
+                measurement = winners[0]
+
+        # If local Port has no match or its measurements are tied, use the
+        # other AU Ports (or all four AU Ports for NZ/Auckland).
+        if not measurement:
+            au_ports = ["SYDNEY", "MELBOURNE", "BRISBANE", "PERTH"]
+            fallback_ports = [port for port in au_ports if port != dest]
+            fallback_values = matching_measurements(fallback_ports)
+            fallback_counts = Counter(fallback_values)
+            if fallback_counts:
+                top_count = max(fallback_counts.values())
+                winners = [value for value, count in fallback_counts.items() if count == top_count]
                 if len(winners) == 1:
                     measurement = winners[0]
-                    borrowed_from_other_port = True
-
-        if not borrowed_from_other_port:
-            measurement = ""
-        if matching_rules:
-            # First accept a measurement when every matching colour/sheet for
-            # this same Destination + Style + SIZE + BLISTER QTY agrees.
-            # This lets another colour's matching Format rule fill a blank
-            # without tying the result to the current colour's numbered sheet.
-            all_matching_measurements = {
-                clean_measurement(rule.get("measurement", ""))
-                for _, rule in matching_rules
-            }
-            all_matching_measurements.discard("")
-            if len(all_matching_measurements) == 1:
-                measurement = all_matching_measurements.pop()
-            else:
-                # If the matching Format sheets disagree, use the closest
-                # QTY SHIPPER PACK candidate only when that best match is unique.
-                matching_rules.sort(key=lambda item: item[0])
-                best_distance = matching_rules[0][0]
-                best_rules = [
-                    rule for distance, rule in matching_rules
-                    if distance == best_distance
-                ]
-                best_measurements = {
-                    clean_measurement(rule.get("measurement", ""))
-                    for rule in best_rules
-                }
-                best_measurements.discard("")
-                if len(best_measurements) == 1:
-                    measurement = best_measurements.pop()
         if labelled_cell(master, "DIMENSION") is None:
             measurement = ""
 
