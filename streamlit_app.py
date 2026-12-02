@@ -556,6 +556,18 @@ def make_output(template_upload, records, qc_rows):
         exact = re.fullmatch(r"\d+(?:\.\d+)?", value)
         return bool(exact and qty == float(value))
 
+    def format_qty_rule_on_row(sheet, row_number):
+        """Find the range/exact-quantity rule on the formula's measurement-table row."""
+        for cell in sheet[row_number]:
+            value = text(cell.value).replace(" ", "")
+            if re.fullmatch(r"\d+(?:\.\d+)?-\d+(?:\.\d+)?", value):
+                return cell.value
+        for cell in sheet[row_number]:
+            value = text(cell.value).replace(" ", "")
+            if re.fullmatch(r"\d+(?:\.\d+)?", value):
+                return cell.value
+        return None
+
     def measurement_from_format(sheet, blister_qty, dimension_column):
         """Match Packing List BLISTER QTY to the range/exact-value table in this Style's Format."""
         raw = text(blister_qty).replace(",", "").strip()
@@ -749,7 +761,7 @@ def make_output(template_upload, records, qc_rows):
         matching_rules = []
         if blister_qty_number is not None:
             for rule in candidate_rules:
-                range_value = master.cell(rule["row"], 9).value
+                range_value = format_qty_rule_on_row(master, rule["row"])
                 # A candidate is valid only when its own selected formula row
                 # corresponds to the Packing List BLISTER QTY in the Format table.
                 if qty_in_range(range_value, blister_qty_number):
