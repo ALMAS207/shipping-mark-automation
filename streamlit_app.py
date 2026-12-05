@@ -212,15 +212,66 @@ hr { border-color:#d5e5fa !important; }
 hr { border-color:#d8e9f8 !important; }
 
 
-/* Design 1 hero correction: use verified direct public-domain photo and give it room */
-.sm-hero { min-height:220px !important; padding:1.35rem 1.55rem !important; gap:1.25rem !important; }
-.sm-hero-copy { flex:0 1 48% !important; min-width:290px; }
-.sm-hero-visual { flex:1 1 52% !important; min-width:320px !important; height:190px !important; overflow:hidden; border-radius:14px; }
-.sm-hero-photo { width:100% !important; height:100% !important; object-fit:cover !important; object-position:center 48% !important; display:block; border-radius:14px; }
+/* Large full-width Blue Sky Pro hero banner */
+.sm-hero {
+  width:100% !important;
+  min-height:300px !important;
+  padding:1.7rem 2rem !important;
+  gap:1.5rem !important;
+  border-radius:22px !important;
+  align-items:center !important;
+}
+.sm-hero-copy {
+  flex:0 0 49% !important;
+  min-width:320px !important;
+  padding:.25rem 0 !important;
+}
+.sm-hero-title {
+  font-size:clamp(2.35rem,4.1vw,4.15rem) !important;
+  line-height:.99 !important;
+  letter-spacing:-.04em !important;
+}
+.sm-hero-buyer {
+  display:inline-flex !important;
+  margin-top:1.05rem !important;
+  padding:.55rem 1.25rem !important;
+  font-size:1.12rem !important;
+  border-radius:999px !important;
+  box-shadow:0 5px 14px rgba(0,0,0,.13) !important;
+}
+.sm-hero-tag {
+  margin-top:.85rem !important;
+  font-size:1rem !important;
+  font-weight:700 !important;
+}
+.sm-hero-visual {
+  flex:1 1 51% !important;
+  min-width:0 !important;
+  height:255px !important;
+  overflow:hidden !important;
+  border-radius:17px !important;
+}
+.sm-hero-photo {
+  width:100% !important;
+  height:100% !important;
+  object-fit:cover !important;
+  object-position:center 48% !important;
+  display:block !important;
+  border-radius:17px !important;
+}
 @media(max-width:760px) {
-  .sm-hero { flex-direction:column !important; align-items:stretch !important; }
-  .sm-hero-copy { min-width:0 !important; }
-  .sm-hero-visual { width:100% !important; min-width:0 !important; height:165px !important; }
+  .sm-hero {
+    flex-direction:column !important;
+    align-items:stretch !important;
+    min-height:0 !important;
+    padding:1.25rem !important;
+    gap:1rem !important;
+  }
+  .sm-hero-copy { min-width:0 !important; flex:1 1 auto !important; }
+  .sm-hero-title { font-size:clamp(2rem,8vw,3rem) !important; }
+  .sm-hero-buyer { font-size:.95rem !important; }
+  .sm-hero-tag { font-size:.85rem !important; }
+  .sm-hero-visual { width:100% !important; min-width:0 !important; height:190px !important; }
 }
 
 </style>
