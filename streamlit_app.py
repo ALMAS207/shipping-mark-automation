@@ -1103,8 +1103,9 @@ def make_output(template_upload, records, qc_rows):
         write_label(sh, "DIMENSION", measurement)
         carton_cell = labelled_cell(sh, "CARTON NO.")
         if carton_cell is not None:
-            # Locate the literal OF separator in the same row. The template's
-            # serial cell can be text ("01"), so numeric-cell detection misses it.
+            carton_serial = f"{int(rec['carton']):02d}"
+            # Layout A: serial, OF and total are stored in three separate cells.
+            # Example: C16=01, E16=OF, F16=20 (NT5-style format).
             of_cell = None
             for col in range(carton_cell.column + 1, sh.max_column + 1):
                 candidate = sh.cell(carton_cell.row, col)
@@ -1114,11 +1115,33 @@ def make_output(template_upload, records, qc_rows):
             if of_cell is not None:
                 serial_cell = sh.cell(of_cell.row, of_cell.column - 1)
                 denominator_cell = sh.cell(of_cell.row, of_cell.column + 1)
-                serial_cell.value = f"{int(rec['carton']):02d}"
+                serial_cell.value = carton_serial
                 denominator_cell.value = total
             else:
-                # Fallback for formats without a literal OF separator.
-                write_label(sh, "CARTON NO.", f"{int(rec['carton']):02d}")
+                # Layout B: the complete "01 OF 20" text is held in one
+                # merged cell (5H-style format). Preserve the template's
+                # spacing while replacing BOTH carton serial and total.
+                value_cell = None
+                for col in range(carton_cell.column + 1, sh.max_column + 1):
+                    candidate = sh.cell(carton_cell.row, col)
+                    if candidate.value not in (None, ""):
+                        value_cell = candidate
+                        break
+                if value_cell is not None:
+                    existing = str(value_cell.value)
+                    pattern = r"(\\d+)(\\s*OF\\s*)(\\d+)"
+                    if re.search(pattern, existing, flags=re.IGNORECASE):
+                        value_cell.value = re.sub(
+                            pattern,
+                            lambda m: f"{carton_serial}{m.group(2)}{total}",
+                            existing,
+                            count=1,
+                            flags=re.IGNORECASE,
+                        )
+                    else:
+                        value_cell.value = f"{carton_serial} OF {total}"
+                else:
+                    write_label(sh, "CARTON NO.", f"{carton_serial} OF {total}")
 
         # Retain the original template's print settings and image dimensions/anchors.
         sh.sheet_view.showGridLines = master.sheet_view.showGridLines
