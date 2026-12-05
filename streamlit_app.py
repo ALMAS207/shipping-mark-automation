@@ -212,66 +212,51 @@ hr { border-color:#d5e5fa !important; }
 hr { border-color:#d8e9f8 !important; }
 
 
-/* Large full-width Blue Sky Pro hero banner */
+/* Show the complete supplied banner image: full width, natural ratio, never crop */
 .sm-hero {
+  display:block !important;
   width:100% !important;
-  min-height:300px !important;
-  padding:1.7rem 2rem !important;
-  gap:1.5rem !important;
-  border-radius:22px !important;
-  align-items:center !important;
+  min-height:0 !important;
+  height:auto !important;
+  padding:0 !important;
+  margin:.15rem 0 1.1rem !important;
+  overflow:visible !important;
+  border:0 !important;
+  border-radius:16px !important;
+  background:transparent !important;
+  box-shadow:0 10px 28px rgba(5,83,151,.18) !important;
 }
-.sm-hero-copy {
-  flex:0 0 49% !important;
-  min-width:320px !important;
-  padding:.25rem 0 !important;
-}
-.sm-hero-title {
-  font-size:clamp(2.35rem,4.1vw,4.15rem) !important;
-  line-height:.99 !important;
-  letter-spacing:-.04em !important;
-}
-.sm-hero-buyer {
-  display:inline-flex !important;
-  margin-top:1.05rem !important;
-  padding:.55rem 1.25rem !important;
-  font-size:1.12rem !important;
-  border-radius:999px !important;
-  box-shadow:0 5px 14px rgba(0,0,0,.13) !important;
-}
-.sm-hero-tag {
-  margin-top:.85rem !important;
-  font-size:1rem !important;
-  font-weight:700 !important;
-}
+.sm-hero:before,
+.sm-hero-copy { display:none !important; }
 .sm-hero-visual {
-  flex:1 1 51% !important;
+  display:block !important;
+  width:100% !important;
+  max-width:none !important;
   min-width:0 !important;
-  height:255px !important;
-  overflow:hidden !important;
-  border-radius:17px !important;
+  height:auto !important;
+  margin:0 !important;
+  padding:0 !important;
+  overflow:visible !important;
+  border-radius:16px !important;
 }
 .sm-hero-photo {
-  width:100% !important;
-  height:100% !important;
-  object-fit:cover !important;
-  object-position:center 48% !important;
   display:block !important;
-  border-radius:17px !important;
+  width:100% !important;
+  max-width:100% !important;
+  height:auto !important;
+  min-height:0 !important;
+  max-height:none !important;
+  object-fit:contain !important;
+  object-position:center center !important;
+  aspect-ratio:auto !important;
+  border:0 !important;
+  border-radius:16px !important;
+  box-shadow:none !important;
 }
 @media(max-width:760px) {
-  .sm-hero {
-    flex-direction:column !important;
-    align-items:stretch !important;
-    min-height:0 !important;
-    padding:1.25rem !important;
-    gap:1rem !important;
-  }
-  .sm-hero-copy { min-width:0 !important; flex:1 1 auto !important; }
-  .sm-hero-title { font-size:clamp(2rem,8vw,3rem) !important; }
-  .sm-hero-buyer { font-size:.95rem !important; }
-  .sm-hero-tag { font-size:.85rem !important; }
-  .sm-hero-visual { width:100% !important; min-width:0 !important; height:190px !important; }
+  .sm-hero { width:100% !important; padding:0 !important; margin-bottom:1rem !important; }
+  .sm-hero-visual { width:100% !important; height:auto !important; }
+  .sm-hero-photo { width:100% !important; height:auto !important; object-fit:contain !important; }
 }
 
 </style>
@@ -1251,13 +1236,8 @@ def get_format_styles(upload):
 
 st.markdown("""
 <div class="sm-hero">
-  <div class="sm-hero-copy">
-    <div class="sm-hero-title">Shipping Mark<br><span>Automation Pro</span></div>
-    <div class="sm-hero-buyer">BUYER: K-MART</div>
-    <div class="sm-hero-tag">✦ Generate Professional Shipping Marks from Your Packing List ✦</div>
-  </div>
   <div class="sm-hero-visual">
-    <img class="sm-hero-photo" src="https://raw.githubusercontent.com/ALMAS207/shipping-mark-automation/c10f8d3f62c266cb854a20cd8cd3e1733f56820e/assets/shipping_mark_hero_dashboard.webp?v=c10f8d3" loading="eager" decoding="async" fetchpriority="high" alt="Real aircraft flying above a ship at sea">
+    <img class="sm-hero-photo" src="https://raw.githubusercontent.com/ALMAS207/shipping-mark-automation/main/assets/shipping_mark_hero_preview.webp?v=full-banner-1" loading="eager" decoding="async" fetchpriority="high" alt="Shipping Mark Automation Pro banner with airplane, cargo ship and K-MART buyer">
   </div>
 </div>
 """, unsafe_allow_html=True)
