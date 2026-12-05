@@ -169,6 +169,48 @@ hr { border-color:#d5e5fa !important; }
 .sm-hero-photo { display:block; width:100%; height:100%; object-fit:cover; object-position:center 43%; border-radius:14px; filter:saturate(1.08) contrast(1.03); box-shadow:0 8px 20px rgba(0,0,0,.2); }
 @media(max-width:760px){ .sm-hero-visual { width:100%; height:130px; align-self:stretch; } }
 
+
+/* Design 1 — Blue Sky Pro: visual-only dashboard theme */
+:root { --sky-ink:#123b70; --sky-blue:#1688e8; --sky-cyan:#35c5f3; --sky-line:#d8e9f8; }
+.stApp, [data-testid="stAppViewContainer"] { background:linear-gradient(145deg,#f8fcff 0%,#eef7ff 58%,#e6f4ff 100%) !important; color:#123b70 !important; }
+[data-testid="stHeader"] { background:rgba(248,252,255,.97) !important; }
+[data-testid="stSidebar"] { background:linear-gradient(180deg,#07346f 0%,#0875bd 58%,#18a5dc 100%) !important; border-right:1px solid rgba(255,255,255,.18); }
+[data-testid="stSidebar"] * { color:#f5fbff !important; }
+[data-testid="stSidebar"] [data-testid="stMarkdownContainer"] p { color:#e0f3ff !important; }
+.sm-sidebar-tag { color:#bcecff !important; }
+.sm-side-nav { color:#f7fcff !important; background:rgba(255,255,255,.085) !important; border-color:rgba(255,255,255,.16) !important; transition:all .18s ease; }
+.sm-side-nav:hover { background:rgba(255,255,255,.18) !important; transform:translateX(3px); }
+.sm-side-nav:first-of-type { background:linear-gradient(100deg,#36baf0,#1478df) !important; box-shadow:0 7px 20px rgba(0,35,85,.2) !important; }
+.sm-side-note { color:#eaf8ff !important; border-color:rgba(255,255,255,.22) !important; background:rgba(255,255,255,.09) !important; }
+.sm-page-title,h1,h2,h3,.sm-section-title,.sm-upload-heading { color:#103e78 !important; }
+.sm-page-sub,[data-testid="stCaptionContainer"] { color:#6b86a4 !important; }
+.sm-status { color:#087c54 !important; background:#e8f9f0 !important; border-color:#bcebd1 !important; }
+.sm-welcome { background:linear-gradient(105deg,#edf8ff,#d9efff 58%,#d1ebff) !important; border-color:#c3e2f8 !important; box-shadow:0 8px 24px rgba(12,104,174,.075) !important; }
+.sm-welcome-icon { background:linear-gradient(145deg,#35bff1,#0878d8) !important; box-shadow:0 7px 16px rgba(8,120,216,.22) !important; }
+.sm-welcome strong { color:#103e78 !important; }
+.sm-welcome p { color:#426687 !important; }
+[data-testid="stFileUploader"] { border-color:#d6e8f8 !important; box-shadow:0 8px 24px rgba(13,77,137,.065) !important; }
+[data-testid="stFileUploader"] label { color:#15518d !important; }
+[data-testid="stFileUploader"] section { border-color:#9bcdf0 !important; background:#f9fcff !important; }
+[data-testid="stFileUploader"] section:hover { border-color:#1688e8 !important; background:#eff8ff !important; }
+.stButton > button[kind="primary"] { background:linear-gradient(100deg,#20a8eb,#1475df 58%,#2458df) !important; box-shadow:0 9px 24px rgba(20,117,223,.22) !important; }
+.stButton > button[kind="primary"]:hover { box-shadow:0 13px 28px rgba(20,117,223,.3) !important; }
+.stDownloadButton button { background:linear-gradient(100deg,#078fc9,#1268c9) !important; }
+[data-testid="stExpander"] { border-color:#d9e9f8 !important; }
+[data-testid="stExpander"] summary { color:#15518d !important; }
+.sm-panel { border-color:#d7e8f7 !important; box-shadow:0 7px 22px rgba(13,77,137,.065) !important; }
+.sm-panel-head { background:linear-gradient(100deg,#1269bd,#159ce0 65%,#31b8e9) !important; }
+.sm-panel-body,.sm-rule,.sm-feature { color:#173f70 !important; }
+.sm-feature { border-color:#dcebf8 !important; }
+.sm-feature-icon { color:#1688df !important; }
+.sm-footer { background:linear-gradient(100deg,#07346f,#096db4 55%,#159bd3) !important; }
+.sm-hero { background:radial-gradient(circle at 73% 110%,rgba(255,219,91,.76),transparent 23%),linear-gradient(108deg,#06336d 0%,#0877c9 38%,#19a9e3 73%,#1767c5 100%) !important; box-shadow:0 12px 30px rgba(5,83,151,.2) !important; border:1px solid rgba(255,255,255,.22); }
+.sm-hero:before { opacity:.19 !important; background:repeating-linear-gradient(135deg,transparent 0 34px,rgba(255,255,255,.17) 35px 38px,transparent 39px 70px) !important; }
+.sm-hero-buyer { background:linear-gradient(100deg,#ffe76b,#ffd044) !important; color:#123762 !important; }
+.sm-hero-tag { color:#eaf8ff !important; }
+.sm-hero-photo { border:1px solid rgba(255,255,255,.28); }
+hr { border-color:#d8e9f8 !important; }
+
 </style>
 """, unsafe_allow_html=True)
 
