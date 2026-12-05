@@ -211,6 +211,18 @@ hr { border-color:#d5e5fa !important; }
 .sm-hero-photo { border:1px solid rgba(255,255,255,.28); }
 hr { border-color:#d8e9f8 !important; }
 
+
+/* Design 1 hero correction: use verified direct public-domain photo and give it room */
+.sm-hero { min-height:220px !important; padding:1.35rem 1.55rem !important; gap:1.25rem !important; }
+.sm-hero-copy { flex:0 1 48% !important; min-width:290px; }
+.sm-hero-visual { flex:1 1 52% !important; min-width:320px !important; height:190px !important; overflow:hidden; border-radius:14px; }
+.sm-hero-photo { width:100% !important; height:100% !important; object-fit:cover !important; object-position:center 48% !important; display:block; border-radius:14px; }
+@media(max-width:760px) {
+  .sm-hero { flex-direction:column !important; align-items:stretch !important; }
+  .sm-hero-copy { min-width:0 !important; }
+  .sm-hero-visual { width:100% !important; min-width:0 !important; height:165px !important; }
+}
+
 </style>
 """, unsafe_allow_html=True)
 
@@ -1194,7 +1206,7 @@ st.markdown("""
     <div class="sm-hero-tag">✦ Generate Professional Shipping Marks from Your Packing List ✦</div>
   </div>
   <div class="sm-hero-visual">
-    <img class="sm-hero-photo" src="https://commons.wikimedia.org/wiki/Special:FilePath/Plane_flying_over_ship_on_ocean.jpg" alt="Real airplane flying over a ship at sea">
+    <img class="sm-hero-photo" src="https://upload.wikimedia.org/wikipedia/commons/a/a1/Plane_flying_over_ship_on_ocean.jpg" alt="Real aircraft flying above a ship at sea">
   </div>
 </div>
 """, unsafe_allow_html=True)
