@@ -1129,7 +1129,7 @@ def make_output(template_upload, records, qc_rows):
                         break
                 if value_cell is not None:
                     existing = str(value_cell.value)
-                    pattern = r"(\\d+)(\\s*OF\\s*)(\\d+)"
+                    pattern = r"(\d+)(\s*OF\s*)(\d+)"
                     if re.search(pattern, existing, flags=re.IGNORECASE):
                         value_cell.value = re.sub(
                             pattern,
