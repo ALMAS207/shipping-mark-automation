@@ -212,51 +212,104 @@ hr { border-color:#d5e5fa !important; }
 hr { border-color:#d8e9f8 !important; }
 
 
-/* Show the complete supplied banner image: full width, natural ratio, never crop */
+/* Full-width hero banner: title at left, complete plane-and-cargo-ship image at right */
 .sm-hero {
-  display:block !important;
+  position:relative !important;
+  display:flex !important;
+  flex-direction:row !important;
+  align-items:center !important;
+  justify-content:space-between !important;
+  gap:1.2rem !important;
   width:100% !important;
-  min-height:0 !important;
+  min-height:300px !important;
   height:auto !important;
-  padding:0 !important;
+  padding:1.35rem 1.6rem !important;
   margin:.15rem 0 1.1rem !important;
-  overflow:visible !important;
-  border:0 !important;
-  border-radius:16px !important;
-  background:transparent !important;
-  box-shadow:0 10px 28px rgba(5,83,151,.18) !important;
+  overflow:hidden !important;
+  border:1px solid rgba(255,255,255,.28) !important;
+  border-radius:18px !important;
+  color:#fff !important;
+  background:linear-gradient(112deg,#eaf7ff 0%,#bfe7ff 44%,#168bdc 100%) !important;
+  box-shadow:0 10px 28px rgba(5,83,151,.2) !important;
 }
-.sm-hero:before,
-.sm-hero-copy { display:none !important; }
-.sm-hero-visual {
+.sm-hero:before { content:none !important; display:none !important; }
+.sm-hero-copy {
   display:block !important;
-  width:100% !important;
-  max-width:none !important;
+  position:relative !important;
+  z-index:2 !important;
+  flex:0 0 43% !important;
   min-width:0 !important;
-  height:auto !important;
+  padding:.25rem .25rem .25rem .35rem !important;
+}
+.sm-hero-title {
+  color:#07336f !important;
+  font-size:clamp(2rem,3.8vw,3.6rem) !important;
+  line-height:1 !important;
+  font-weight:950 !important;
+  letter-spacing:-.04em !important;
+  text-shadow:none !important;
+}
+.sm-hero-title span { color:#0878ce !important; }
+.sm-hero-buyer {
+  display:inline-block !important;
+  margin-top:.85rem !important;
+  padding:.48rem 1.05rem !important;
+  border-radius:999px !important;
+  background:linear-gradient(100deg,#ffe76b,#ffd044) !important;
+  color:#123762 !important;
+  font-size:clamp(.95rem,1.5vw,1.25rem) !important;
+  font-weight:950 !important;
+}
+.sm-hero-tag {
+  color:#123e70 !important;
+  margin-top:.7rem !important;
+  font-weight:800 !important;
+  font-size:clamp(.78rem,1.1vw,.98rem) !important;
+}
+.sm-hero-visual {
+  position:relative !important;
+  z-index:1 !important;
+  display:flex !important;
+  align-items:center !important;
+  justify-content:center !important;
+  flex:1 1 57% !important;
+  width:57% !important;
+  min-width:0 !important;
+  height:265px !important;
   margin:0 !important;
   padding:0 !important;
-  overflow:visible !important;
-  border-radius:16px !important;
+  overflow:hidden !important;
+  border-radius:14px !important;
+  background:rgba(255,255,255,.12) !important;
 }
 .sm-hero-photo {
   display:block !important;
   width:100% !important;
   max-width:100% !important;
-  height:auto !important;
+  height:100% !important;
   min-height:0 !important;
   max-height:none !important;
   object-fit:contain !important;
   object-position:center center !important;
-  aspect-ratio:auto !important;
   border:0 !important;
-  border-radius:16px !important;
+  border-radius:14px !important;
   box-shadow:none !important;
+  filter:saturate(1.08) contrast(1.02) !important;
 }
 @media(max-width:760px) {
-  .sm-hero { width:100% !important; padding:0 !important; margin-bottom:1rem !important; }
-  .sm-hero-visual { width:100% !important; height:auto !important; }
-  .sm-hero-photo { width:100% !important; height:auto !important; object-fit:contain !important; }
+  .sm-hero {
+    flex-direction:column !important;
+    align-items:stretch !important;
+    gap:.8rem !important;
+    min-height:0 !important;
+    padding:1rem !important;
+  }
+  .sm-hero-copy { flex:1 1 auto !important; width:100% !important; padding:.1rem !important; }
+  .sm-hero-title { font-size:clamp(1.8rem,8vw,2.7rem) !important; }
+  .sm-hero-buyer { font-size:.95rem !important; }
+  .sm-hero-tag { font-size:.82rem !important; }
+  .sm-hero-visual { width:100% !important; flex:1 1 auto !important; height:auto !important; aspect-ratio:16 / 9 !important; }
+  .sm-hero-photo { width:100% !important; height:100% !important; object-fit:contain !important; }
 }
 
 </style>
@@ -1236,8 +1289,13 @@ def get_format_styles(upload):
 
 st.markdown("""
 <div class="sm-hero">
+  <div class="sm-hero-copy">
+    <div class="sm-hero-title">Shipping Mark<br><span>Automation Pro</span></div>
+    <div class="sm-hero-buyer">BUYER: K-MART</div>
+    <div class="sm-hero-tag">✦ Automate Your Shipping Mark with Professional Excellence ✦</div>
+  </div>
   <div class="sm-hero-visual">
-    <img class="sm-hero-photo" src="https://raw.githubusercontent.com/ALMAS207/shipping-mark-automation/main/assets/shipping_mark_hero_preview.webp?v=full-banner-1" loading="eager" decoding="async" fetchpriority="high" alt="Shipping Mark Automation Pro banner with airplane, cargo ship and K-MART buyer">
+    <img class="sm-hero-photo" src="https://raw.githubusercontent.com/ALMAS207/shipping-mark-automation/main/assets/shipping_mark_hero_dashboard.webp?v=hero-fixed-2" loading="eager" decoding="async" fetchpriority="high" alt="Airplane flying above a cargo ship on the ocean">
   </div>
 </div>
 """, unsafe_allow_html=True)
