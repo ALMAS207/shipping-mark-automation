@@ -1206,7 +1206,7 @@ st.markdown("""
     <div class="sm-hero-tag">✦ Generate Professional Shipping Marks from Your Packing List ✦</div>
   </div>
   <div class="sm-hero-visual">
-    <img class="sm-hero-photo" src="https://upload.wikimedia.org/wikipedia/commons/a/a1/Plane_flying_over_ship_on_ocean.jpg" alt="Real aircraft flying above a ship at sea">
+    <img class="sm-hero-photo" src="https://raw.githubusercontent.com/ALMAS207/shipping-mark-automation/main/assets/shipping_mark_hero_preview.webp" alt="Real aircraft flying above a ship at sea">
   </div>
 </div>
 """, unsafe_allow_html=True)
