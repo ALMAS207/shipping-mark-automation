@@ -587,6 +587,16 @@ def build_records(upload):
             start, end = get_cell(rows, r, 1), get_cell(rows, r, 2)
             carton_start = parse_carton_number(start)
             carton_end = parse_carton_number(end)
+            # Ignore stray numeric ranges in footer/summary rows. A real carton
+            # row must also contain at least one Packing List data field; this
+            # prevents NZ/AUCKLAND from producing a phantom extra label when
+            # the sheet has an additional numeric line below its carton table.
+            row_has_carton_data = any(
+                not is_blank(get_cell(rows, r, cols[field]))
+                for field in ("colour", "key", "size", "issue", "shipper")
+            )
+            if carton_start is not None and carton_end is not None and not row_has_carton_data:
+                continue
             if carton_start is None and carton_end is None:
                 continue
             if carton_start is None or carton_end is None:
