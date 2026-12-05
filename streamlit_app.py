@@ -1113,7 +1113,18 @@ def make_output(template_upload, records, qc_rows):
                     of_cell = candidate
                     break
             if of_cell is not None:
-                serial_cell = sh.cell(of_cell.row, of_cell.column - 1)
+                # The serial area may be merged across multiple columns.
+                # Write to the merged range's top-left anchor (e.g. C16,
+                # not D16 when C16:D16 is merged in NT5).
+                serial_col = of_cell.column - 1
+                serial_row = of_cell.row
+                for merged_range in sh.merged_cells.ranges:
+                    if (merged_range.min_row <= serial_row <= merged_range.max_row
+                            and merged_range.min_col <= serial_col <= merged_range.max_col):
+                        serial_row = merged_range.min_row
+                        serial_col = merged_range.min_col
+                        break
+                serial_cell = sh.cell(serial_row, serial_col)
                 denominator_cell = sh.cell(of_cell.row, of_cell.column + 1)
                 serial_cell.value = carton_serial
                 denominator_cell.value = total
