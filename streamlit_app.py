@@ -587,16 +587,6 @@ def build_records(upload):
             start, end = get_cell(rows, r, 1), get_cell(rows, r, 2)
             carton_start = parse_carton_number(start)
             carton_end = parse_carton_number(end)
-            # Ignore stray numeric ranges in footer/summary rows. A real carton
-            # row must also contain at least one Packing List data field; this
-            # prevents NZ/AUCKLAND from producing a phantom extra label when
-            # the sheet has an additional numeric line below its carton table.
-            row_has_carton_data = any(
-                not is_blank(get_cell(rows, r, cols[field]))
-                for field in ("colour", "key", "size", "issue", "shipper")
-            )
-            if carton_start is not None and carton_end is not None and not row_has_carton_data:
-                continue
             if carton_start is None and carton_end is None:
                 continue
             if carton_start is None or carton_end is None:
@@ -1152,8 +1142,12 @@ def make_output(template_upload, records, qc_rows):
         put_images(sh, key)
         generated_sheets.append(sh)
 
-    # Preserve AU <DESTINATION> master sheet(s) at the beginning, followed by labels.
-    wb._sheets = list(master_sheets) + generated_sheets
+    # The original Format/Master sheets are templates only. Keep ONLY the
+    # carton labels generated from Packing List records; retaining a blank
+    # master sheet makes an extra Shipping Mark appear for every Style/Port.
+    # The generated sheets already contain the copied layout, print settings,
+    # and Hanger Logo from the selected template.
+    wb._sheets = generated_sheets
 
     report = wb.create_sheet("QC রিপোর্ট")
     report.append(["পরীক্ষার বিষয়", "অবস্থা", "বিস্তারিত"])
