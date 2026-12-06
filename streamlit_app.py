@@ -894,6 +894,7 @@ def make_output(template_upload, records, qc_rows):
     format_orders = set()
     destination_bases = {}
     images_by_key = {}
+    image_source_by_key = {}
     master_sheets = []
     # Each numbered Format sheet carries its own SIZE, shipper-pack value and
     # selected DIMENSION formula. These references define the Format's own rule.
@@ -984,9 +985,30 @@ def make_output(template_upload, records, qc_rows):
         if base is None:
             raise ValueError(f"Shipping Mark Format-এ {dest} Destination-এর কোনো Master/Format layout sheet পাওয়া যায়নি।")
         base_by_key[key] = base
+
+        # Hanger/logo artwork is sometimes stored on the destination MASTER
+        # sheet rather than on a style-numbered sheet. Prefer the exact
+        # style layout when it contains artwork; otherwise inherit artwork
+        # from that destination's own master/layout sheet. Never borrow a
+        # logo from another destination or another style.
+        image_source = base if getattr(base, "_images", None) else None
+        if image_source is None:
+            destination_master = destination_bases.get(dest)
+            if destination_master is not None and getattr(destination_master, "_images", None):
+                image_source = destination_master
+        if image_source is None:
+            same_destination_candidates = [
+                candidate for candidate in wb.worksheets
+                if destination_key(candidate.title) == dest
+                and getattr(candidate, "_images", None)
+            ]
+            if same_destination_candidates:
+                image_source = same_destination_candidates[0]
+
+        image_source_by_key[key] = image_source.title if image_source is not None else ""
         images_by_key[key] = [
             (im._data(), im.width, im.height, deepcopy(im.anchor))
-            for im in base._images
+            for im in (image_source._images if image_source is not None else [])
         ]
 
     masters = set(base_by_key.values())
@@ -998,11 +1020,24 @@ def make_output(template_upload, records, qc_rows):
             wb.remove(sh)
 
     def put_images(sh, key):
-        for blob, width, height, anchor in images_by_key[key]:
+        expected_images = images_by_key.get(key, [])
+        for blob, width, height, anchor in expected_images:
             im = XLImage(BytesIO(blob))
+            # Preserve the original pixel dimensions and exact worksheet
+            # anchor; do not resize, recenter, or reposition the Hanger Logo.
             im.width, im.height = width, height
             im.anchor = deepcopy(anchor)
             sh.add_image(im)
+
+        # Fail visibly instead of silently generating labels without the
+        # source artwork when the selected template is expected to carry it.
+        if not expected_images:
+            source_name = image_source_by_key.get(key) or "কোনো source sheet পাওয়া যায়নি"
+            qc_rows.append([
+                "HANGER LOGO",
+                "REVIEW",
+                f"{sh.title}: নির্বাচিত Format / Destination Master ({source_name})-এ embedded image পাওয়া যায়নি। Logo অনুমান করে বসানো হয়নি; মূল Format যাচাই করুন।"
+            ])
 
     generated_sheets = []
     for rec in records:
