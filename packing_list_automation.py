@@ -415,13 +415,19 @@ def _write_sheet(ws, port, order, groups, measurement_lookup):
             measurement = exact_map.get(key) or size_map.get(fallback_key)
             ws.cell(row, carton_measure_col).value = measurement
 
-    # Recreate the format's vertically grouped Colour appearance for consecutive
-    # rows of the same colour, without allowing old sample merges to misalign data.
+    # Match the supplied format: merge Colour vertically only for consecutive
+    # carton rows belonging to the same Colour + Key Code group. A new Key Code
+    # starts a new Colour cell, even when the Colour text remains unchanged.
     row = data_start
     while row < data_start + needed:
         end_row = row
-        colour = str(ws.cell(row, colour_col).value or "")
-        while end_row + 1 < data_start + needed and str(ws.cell(end_row + 1, colour_col).value or "") == colour:
+        colour = str(ws.cell(row, colour_col).value or "").strip()
+        keycode = str(ws.cell(row, keycode_col).value or "").strip()
+        while end_row + 1 < data_start + needed:
+            next_colour = str(ws.cell(end_row + 1, colour_col).value or "").strip()
+            next_keycode = str(ws.cell(end_row + 1, keycode_col).value or "").strip()
+            if next_colour != colour or next_keycode != keycode:
+                break
             end_row += 1
         if end_row > row and colour:
             ws.merge_cells(start_row=row, start_column=colour_col, end_row=end_row, end_column=colour_col)
