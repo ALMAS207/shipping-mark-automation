@@ -36,7 +36,7 @@ def parse_order_pdf(upload):
     doc.close()
 
     order_numbers = set(re.findall(r"ORDER NUMBER\s*:\s*(\d+)", text_all, re.I))
-    departments = set(re.findall(r"DEPARTMENT\s*:\s*(\d+)", text_all, re.I))
+    departments = set(re.findall(r"(?m)^\s*DEPARTMENT\s*:\s*(\d+)", text_all, re.I))
     if not order_numbers:
         raise ValueError("PDF থেকে ORDER NUMBER পাওয়া যায়নি।")
     if len(order_numbers) != 1:
@@ -91,7 +91,7 @@ def parse_order_pdf(upload):
                 f"Pack {pack['pack_no']}: Order Qty {total_qty:,}, কিন্তু Port split {sum(locations.values()):,}। "
                 "ভুল Packing List তৈরি না করে Generation বন্ধ করা হয়েছে।"
             )
-        description_match = re.search(r"KEYCODE:\\s*\\d+\\s+[A-Z0-9]+\\s+(.*?)\\s+FLAT PACK", block, re.I)
+        description_match = re.search(r"KEYCODE:\s*\d+\s+[A-Z0-9]+\s+(.*?)\s+FLAT PACK", block, re.I)
         records.append({
             "pack_no": pack["pack_no"], "keycode": keycode, "style": style,
             "colour": colour, "size": size, "unit_qty": unit_qty,
