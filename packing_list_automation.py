@@ -166,16 +166,16 @@ def _copy_row_style(ws, source_row, target_row):
 
 
 def _header_col(ws, token):
+    matches = []
     for col in range(1, ws.max_column + 1):
         h42, h43 = _norm(ws.cell(42, col).value), _norm(ws.cell(43, col).value)
         if token == "TTLCTN" and h42 == "TTL" and h43 == "CTN":
-            return col
-        if token == "TTLQTY" and h42 == "TTL" and h43 == "QTY":
-            return col
-        if token not in ("TTLCTN", "TTLQTY") and token in (h42 + h43):
-            return col
-    return None
-
+            matches.append(col)
+        elif token == "TTLQTY" and h42 == "TTL" and h43 == "QTY":
+            matches.append(col)
+        elif token not in ("TTLCTN", "TTLQTY") and token in (h42 + h43):
+            matches.append(col)
+    return matches[-1] if matches else None
 
 def _port_for_sheet(sheet_name):
     n = _norm(sheet_name)
