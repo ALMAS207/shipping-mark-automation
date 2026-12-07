@@ -468,6 +468,9 @@ def _write_sheet(ws, port, order, groups, measurement_lookup):
 def generate_packing_list(order_upload, template_upload):
     order = parse_order_pdf(order_upload)
     wb, output_is_xlsm = _load_template_workbook(template_upload)
+    # Ask Excel/LibreOffice to recalculate preserved Gross/Net weight formulas on open.
+    wb.calculation.fullCalcOnLoad = True
+    wb.calculation.forceFullCalc = True
     rules = extract_carton_rules(wb)
 
     measurement_lookup = _build_carton_measure_lookup(wb)
