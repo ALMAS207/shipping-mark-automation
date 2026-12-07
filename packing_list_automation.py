@@ -236,7 +236,7 @@ def _find_rule_columns(ws):
 
 def extract_carton_rules(wb):
     rules = {}
-    size_pattern = re.compile(r"^(?:\\d+(?:\\.\\d+)?|XXS|XS|S|M|L|XL|XXL|\\d+XL)$", re.I)
+    size_pattern = re.compile(r"^(?:\d+(?:\.\d+)?|XXS|XS|S|M|L|XL|XXL|\d+XL)$", re.I)
 
     for ws in wb.worksheets:
         size_col, unit_col, blister_col, header_row = _find_rule_table_columns(ws)
