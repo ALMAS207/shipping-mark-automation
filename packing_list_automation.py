@@ -377,14 +377,21 @@ def _write_sheet(ws, port, order, groups, measurement_lookup):
     if not unit_col or not blister_col or not carton_qty_col:
         raise ValueError(f"{ws.title}: Unit Qty / Blister Qty / Qty in CTN column শনাক্ত করা যায়নি।")
 
+    # Resolve the actual field columns from the uploaded template headers.
+    colour_col = _header_col(ws, "COLOUR")
+    keycode_col = _header_col(ws, "KEYCODE")
+    size_col = _header_col(ws, "SIZE")
+    if not colour_col or not keycode_col or not size_col:
+        raise ValueError(f"{ws.title}: Colour / Key Code / Size column Format header থেকে শনাক্ত করা যায়নি।")
+
     for i, group in enumerate(groups):
         row = data_start + i
         ws.cell(row, 1).value = group["carton_start"]
         ws.cell(row, 2).value = group["carton_end"]
         ws.cell(row, 3).value = group["pack_no"]
-        ws.cell(row, 7).value = group["colour"]
-        ws.cell(row, 9).value = group["keycode"]
-        ws.cell(row, 10).value = group["size"]
+        ws.cell(row, colour_col).value = group["colour"]
+        ws.cell(row, keycode_col).value = group["keycode"]
+        ws.cell(row, size_col).value = group["size"]
         ws.cell(row, unit_col).value = group["unit_qty"]
         ws.cell(row, blister_col).value = group["blister_qty"]
         ws.cell(row, carton_qty_col).value = group["qty_per_carton"]
@@ -413,11 +420,12 @@ def _write_sheet(ws, port, order, groups, measurement_lookup):
     row = data_start
     while row < data_start + needed:
         end_row = row
-        colour = str(ws.cell(row, 7).value or "")
-        while end_row + 1 < data_start + needed and str(ws.cell(end_row + 1, 7).value or "") == colour:
+        colour = str(ws.cell(row, colour_col).value or "")
+        while end_row + 1 < data_start + needed and str(ws.cell(end_row + 1, colour_col).value or "") == colour:
             end_row += 1
         if end_row > row and colour:
-            ws.merge_cells(start_row=row, start_column=7, end_row=end_row, end_column=7)
+            ws.merge_cells(start_row=row, start_column=colour_col, end_row=end_row, end_column=colour_col)
+            ws.cell(row, colour_col).alignment = Alignment(horizontal="center", vertical="center", wrap_text=True)
         row = end_row + 1
 
     port_qty = sum(g["qty_per_carton"] * g["carton_count"] for g in groups)
@@ -475,8 +483,16 @@ def generate_packing_list(order_upload, template_upload):
 
     measurement_lookup = _build_carton_measure_lookup(wb)
     groups_by_port = {}
+    # One continuous carton serial sequence across all four ports (never reset per port).
+    next_carton_serial = 1
     for port in PORT_ALIASES:
-        groups_by_port[port] = _carton_groups(order["records"], port, rules)
+        port_groups = _carton_groups(order["records"], port, rules)
+        for group in port_groups:
+            span = group["carton_end"] - group["carton_start"] + 1
+            group["carton_start"] = next_carton_serial
+            group["carton_end"] = next_carton_serial + span - 1
+            next_carton_serial += span
+        groups_by_port[port] = port_groups
 
     port_totals = {}
     for ws in wb.worksheets:
