@@ -166,19 +166,27 @@ def parse_order_pdf(upload):
 
 
 def _find_rule_table_columns(ws):
-    """Find the confirmed two-row rule header: J=SIZE, K=Unit Qty, O=Blister CTN."""
+    """Find carton rules in the confirmed template layout: J=SIZE, K=Unit Qty, O=Blister/CTN; data starts at row 42."""
     if ws.max_column >= 15:
-        # Two-line header: J=SIZE/SIZE, K=Unit/Qty, O=Blister/CTN.
-        # Return the lower header row so extraction starts below both header rows.
-        candidates = []
-        for row in range(1, min(ws.max_row, 120)):
-            j_parts = _norm(ws.cell(row, 10).value) + _norm(ws.cell(row + 1, 10).value)
-            k_parts = _norm(ws.cell(row, 11).value) + _norm(ws.cell(row + 1, 11).value)
-            o_parts = _norm(ws.cell(row, 15).value) + _norm(ws.cell(row + 1, 15).value)
-            if "SIZE" in j_parts and "UNIT" in k_parts and "QTY" in k_parts and "BLISTER" in o_parts and "CTN" in o_parts:
-                candidates.append(row + 1)
-        if candidates:
-            return 10, 11, 15, candidates[-1]
+        # The supplied format uses a two-row/merged header around rows 40-41.
+        # Header text may be split across merged cells, so validate the actual
+        # J/K/O rule data from row 42 instead of relying on exact header strings.
+        size_pattern = re.compile(r"^(?:\\d+(?:\\.\\d+)?|XXS|XS|S|M|L|XL|XXL|\\d+XL)$", re.I)
+        previous_size = ""
+        valid_rows = 0
+        for row in range(42, ws.max_row + 1):
+            if "TOTAL" in str(ws.cell(row, 1).value or "").upper():
+                break
+            raw_size = str(ws.cell(row, 10).value or "").strip().replace('"', "")
+            normalized_size = raw_size.upper().replace(" ", "")
+            if size_pattern.fullmatch(normalized_size):
+                previous_size = normalized_size
+            unit = _num(ws.cell(row, 11).value)
+            blister = _num(ws.cell(row, 15).value)
+            if previous_size and unit > 0 and blister > 0:
+                valid_rows += 1
+        if valid_rows:
+            return 10, 11, 15, 41
         return None, None, None, None
 
     best = None
