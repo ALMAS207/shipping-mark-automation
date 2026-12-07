@@ -384,14 +384,24 @@ def _write_sheet(ws, port, order, groups, measurement_lookup):
     if not colour_col or not keycode_col or not size_col:
         raise ValueError(f"{ws.title}: Colour / Key Code / Size column Format header থেকে শনাক্ত করা যায়নি।")
 
+    previous_key_size = None
     for i, group in enumerate(groups):
         row = data_start + i
         ws.cell(row, 1).value = group["carton_start"]
         ws.cell(row, 2).value = group["carton_end"]
         ws.cell(row, 3).value = group["pack_no"]
         ws.cell(row, colour_col).value = group["colour"]
-        ws.cell(row, keycode_col).value = group["keycode"]
-        ws.cell(row, size_col).value = group["size"]
+
+        current_key_size = (str(group["keycode"]).strip(), str(group["size"]).strip())
+        if current_key_size == previous_key_size:
+            # Template convention: repeated Key Code + Size are shown as ditto marks.
+            ws.cell(row, keycode_col).value = '"'
+            ws.cell(row, size_col).value = '"'
+        else:
+            ws.cell(row, keycode_col).value = group["keycode"]
+            ws.cell(row, size_col).value = group["size"]
+        previous_key_size = current_key_size
+
         ws.cell(row, unit_col).value = group["unit_qty"]
         ws.cell(row, blister_col).value = group["blister_qty"]
         ws.cell(row, carton_qty_col).value = group["qty_per_carton"]
