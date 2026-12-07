@@ -467,43 +467,41 @@ def _write_sheet(ws, port, order, groups, measurement_lookup):
                            end_row=max_row, end_column=max_col)
         total_row -= surplus
 
-    # Use one consistent font for every Colour cell, matching the strongest
-    # existing Colour style in the supplied template (prevents tiny/large mix).
-    colour_font_candidates = []
-    for sample_row in range(44, min(ws.max_row, 44 + max(needed, 1)) + 1):
-        sample_cell = ws.cell(sample_row, colour_col)
-        if sample_cell.value not in (None, ""):
-            colour_font_candidates.append(copy(sample_cell.font))
-    if not colour_font_candidates:
-        for sample_row in range(44, min(total_row, 60) + 1):
+    # Colour formatting is optional when the template has no recognizable Colour header.
+    if colour_col:
+        colour_font_candidates = []
+        for sample_row in range(44, min(ws.max_row, 44 + max(needed, 1)) + 1):
             sample_cell = ws.cell(sample_row, colour_col)
-            if sample_cell.has_style:
+            if sample_cell.value not in (None, ""):
                 colour_font_candidates.append(copy(sample_cell.font))
-    uniform_colour_font = max(
-        colour_font_candidates,
-        key=lambda f: ((f.sz or 0), bool(f.bold), bool(f.italic))
-    ) if colour_font_candidates else Font(name="Arial", size=11, bold=True)
+        if not colour_font_candidates:
+            for sample_row in range(44, min(total_row, 60) + 1):
+                sample_cell = ws.cell(sample_row, colour_col)
+                if sample_cell.has_style:
+                    colour_font_candidates.append(copy(sample_cell.font))
+        uniform_colour_font = max(
+            colour_font_candidates,
+            key=lambda f: ((f.sz or 0), bool(f.bold), bool(f.italic))
+        ) if colour_font_candidates else Font(name="Arial", size=11, bold=True)
 
-    # Match the user's sample: Colour is merged by consecutive Pack No. group,
-    # not by Key Code. Thus different Key Codes inside the same Pack retain one
-    # single Colour cell, while a new Pack starts a fresh Colour cell.
-    row = data_start
-    while row < data_start + needed:
-        end_row = row
-        colour = str(ws.cell(row, colour_col).value or "").strip()
-        pack_no = str(ws.cell(row, 3).value or "").strip()
-        while end_row + 1 < data_start + needed:
-            next_colour = str(ws.cell(end_row + 1, colour_col).value or "").strip()
-            next_pack_no = str(ws.cell(end_row + 1, 3).value or "").strip()
-            if next_colour != colour or next_pack_no != pack_no:
-                break
-            end_row += 1
-        if end_row > row and colour:
-            ws.merge_cells(start_row=row, start_column=colour_col, end_row=end_row, end_column=colour_col)
-        if colour:
-            ws.cell(row, colour_col).font = copy(uniform_colour_font)
-            ws.cell(row, colour_col).alignment = Alignment(horizontal="center", vertical="center", wrap_text=True)
-        row = end_row + 1
+        # Merge Colour by consecutive Pack No. group, matching the supplied format.
+        row = data_start
+        while row < data_start + needed:
+            end_row = row
+            colour = str(ws.cell(row, colour_col).value or "").strip()
+            pack_no = str(ws.cell(row, 3).value or "").strip()
+            while end_row + 1 < data_start + needed:
+                next_colour = str(ws.cell(end_row + 1, colour_col).value or "").strip()
+                next_pack_no = str(ws.cell(end_row + 1, 3).value or "").strip()
+                if next_colour != colour or next_pack_no != pack_no:
+                    break
+                end_row += 1
+            if end_row > row and colour:
+                ws.merge_cells(start_row=row, start_column=colour_col, end_row=end_row, end_column=colour_col)
+            if colour:
+                ws.cell(row, colour_col).font = copy(uniform_colour_font)
+                ws.cell(row, colour_col).alignment = Alignment(horizontal="center", vertical="center", wrap_text=True)
+            row = end_row + 1
 
     port_qty = sum(g["qty_per_carton"] * g["carton_count"] for g in groups)
     carton_total = sum(g["carton_count"] for g in groups)
