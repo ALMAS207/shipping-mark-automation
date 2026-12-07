@@ -166,21 +166,37 @@ def parse_order_pdf(upload):
 
 
 def _find_rule_columns(ws):
-    """Find Unit Qty, Blister Qty and Qty in CTN by their visible headers, not fixed row numbers."""
+    """Find Unit Qty, per-carton blister and Qty in CTN using common template header variants."""
     unit_col = blister_col = carton_qty_col = None
-    scan_to = min(ws.max_row, 90)
+    scan_to = min(ws.max_row, 100)
     for col in range(1, ws.max_column + 1):
         for row in range(1, scan_to + 1):
             here = _norm(ws.cell(row, col).value)
             below = _norm(ws.cell(row + 1, col).value) if row < ws.max_row else ""
             combined = here + below
+
+            # Do not confuse the per-carton field with the TTL Blister Qty summary.
             if "TTL" not in combined:
-                if "UNITQTY" in combined or ("UNIT" in here and "QTY" in below):
+                if (
+                    "UNITQTY" in combined
+                    or ("UNIT" in here and "QTY" in below)
+                ):
                     unit_col = col
-                if "BLISTERQTY" in combined or ("BLISTER" in here and "QTY" in below):
+
+                # User formats use all of these header styles:
+                # "Blister Qty", "Unit blister PER CTN", and split/multi-row variants.
+                if (
+                    "BLISTERQTY" in combined
+                    or "UNITBLISTERPERCTN" in combined
+                    or "BLISTERPERCTN" in combined
+                    or "UNITBLISTER" in combined
+                    or ("BLISTER" in here and ("QTY" in below or "PERCTN" in below))
+                ):
                     blister_col = col
+
             if "QTYIN" in combined and "CTN" in combined:
                 carton_qty_col = col
+
     return unit_col, blister_col, carton_qty_col
 
 
