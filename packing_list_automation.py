@@ -165,15 +165,21 @@ def parse_order_pdf(upload):
 
 
 def _find_rule_columns(ws):
+    """Find Unit Qty, Blister Qty and Qty in CTN by their visible headers, not fixed row numbers."""
     unit_col = blister_col = carton_qty_col = None
+    scan_to = min(ws.max_row, 90)
     for col in range(1, ws.max_column + 1):
-        h42, h43 = _norm(ws.cell(42, col).value), _norm(ws.cell(43, col).value)
-        if "TTL" not in h42 and ("UNITQTY" in h42 or ("UNIT" in h42 and "QTY" in h43)):
-            unit_col = col
-        if "TTL" not in h42 and ("BLISTERQTY" in h42 or ("BLISTER" in h42 and "QTY" in h43)):
-            blister_col = col
-        if "QTYIN" in h42 and "CTN" in h43:
-            carton_qty_col = col
+        for row in range(1, scan_to + 1):
+            here = _norm(ws.cell(row, col).value)
+            below = _norm(ws.cell(row + 1, col).value) if row < ws.max_row else ""
+            combined = here + below
+            if "TTL" not in combined:
+                if "UNITQTY" in combined or ("UNIT" in here and "QTY" in below):
+                    unit_col = col
+                if "BLISTERQTY" in combined or ("BLISTER" in here and "QTY" in below):
+                    blister_col = col
+            if "QTYIN" in combined and "CTN" in combined:
+                carton_qty_col = col
     return unit_col, blister_col, carton_qty_col
 
 
@@ -213,16 +219,31 @@ def _copy_row_style(ws, source_row, target_row):
 
 
 def _header_col(ws, token):
+    """Resolve output columns from headers even when the template shifts header rows."""
     matches = []
+    scan_to = min(ws.max_row, 90)
     for col in range(1, ws.max_column + 1):
-        h42, h43 = _norm(ws.cell(42, col).value), _norm(ws.cell(43, col).value)
-        if token == "TTLCTN" and h42 == "TTL" and h43 == "CTN":
-            matches.append(col)
-        elif token == "TTLQTY" and h42 == "TTL" and h43 == "QTY":
-            matches.append(col)
-        elif token not in ("TTLCTN", "TTLQTY") and token in (h42 + h43):
-            matches.append(col)
-    return matches[-1] if matches else None
+        for row in range(1, scan_to + 1):
+            here = _norm(ws.cell(row, col).value)
+            below = _norm(ws.cell(row + 1, col).value) if row < ws.max_row else ""
+            combined = here + below
+            if token == "TTLCTN" and here == "TTL" and below == "CTN":
+                matches.append((row, col))
+            elif token == "TTLQTY" and here == "TTL" and below == "QTY":
+                matches.append((row, col))
+            elif token == "CORTONMAS" and ("CORTONMAS" in combined or "CARTONMAS" in combined):
+                matches.append((row, col))
+            elif token == "KEYCODE" and ("KEYCODE" in combined or ("KEY" in here and "CODE" in below)):
+                matches.append((row, col))
+            elif token == "COLOUR" and "COLOUR" in combined:
+                matches.append((row, col))
+            elif token == "SIZE" and "SIZE" in combined and "KEYCODE" not in combined:
+                matches.append((row, col))
+            elif token == "TTLBLISTERQTY" and "TTLBLISTERQTY" in combined:
+                matches.append((row, col))
+            elif token not in ("TTLCTN", "TTLQTY", "CORTONMAS", "KEYCODE", "COLOUR", "SIZE", "TTLBLISTERQTY") and token in combined:
+                matches.append((row, col))
+    return max(matches)[1] if matches else None
 
 
 def _build_carton_measure_lookup(wb):
