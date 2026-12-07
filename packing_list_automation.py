@@ -9,6 +9,7 @@ import fitz
 from openpyxl import load_workbook, Workbook
 from openpyxl.styles import Font, PatternFill, Alignment
 from openpyxl.utils import get_column_letter
+from openpyxl.cell.cell import MergedCell
 from openpyxl.utils.cell import range_boundaries
 
 
@@ -150,6 +151,8 @@ def extract_carton_rules(wb):
 def _copy_row_style(ws, source_row, target_row):
     for col in range(1, ws.max_column + 1):
         src, dst = ws.cell(source_row, col), ws.cell(target_row, col)
+        if isinstance(src, MergedCell) or isinstance(dst, MergedCell):
+            continue
         if src.has_style:
             dst._style = copy(src._style)
         if src.number_format:
@@ -236,17 +239,40 @@ def _write_sheet(ws, port, order, groups):
     data_start = 44
     needed = len(groups)
     available = total_row - data_start
-    if needed > available:
-        extra = needed - available
+
+    # Existing templates merge repeated Colour cells vertically. Unmerge only
+    # the old sample data area so each newly generated row can carry its own data.
+    body_merges = [
+        str(rng) for rng in list(ws.merged_cells.ranges)
+        if rng.min_row >= data_start and rng.max_row < total_row
+    ]
+    for merge_ref in body_merges:
+        ws.unmerge_cells(merge_ref)
+
+    extra = max(0, needed - available)
+    shifted_merges = []
+    if extra:
+        # openpyxl does not automatically move merged ranges when rows are inserted.
+        for rng in list(ws.merged_cells.ranges):
+            if rng.min_row >= total_row:
+                shifted_merges.append((
+                    rng.min_col, rng.min_row + extra,
+                    rng.max_col, rng.max_row + extra
+                ))
+                ws.unmerge_cells(str(rng))
         ws.insert_rows(total_row, extra)
+        for min_col, min_row, max_col, max_row in shifted_merges:
+            ws.merge_cells(start_row=min_row, start_column=min_col,
+                           end_row=max_row, end_column=max_col)
         for r in range(total_row, total_row + extra):
             _copy_row_style(ws, data_start, r)
         total_row += extra
 
-    # Clear previous generated sample rows but retain the template formatting.
     for row in range(data_start, total_row):
         for col in range(1, ws.max_column + 1):
-            ws.cell(row, col).value = None
+            cell = ws.cell(row, col)
+            if not isinstance(cell, MergedCell):
+                cell.value = None
 
     unit_col, blister_col, carton_qty_col = _find_rule_columns(ws)
     if not unit_col or not blister_col or not carton_qty_col:
@@ -254,8 +280,6 @@ def _write_sheet(ws, port, order, groups):
 
     for i, group in enumerate(groups):
         row = data_start + i
-        if i >= available:
-            _copy_row_style(ws, data_start, row)
         ws.cell(row, 1).value = group["carton_start"]
         ws.cell(row, 2).value = group["carton_end"]
         ws.cell(row, 3).value = group["pack_no"]
@@ -266,13 +290,24 @@ def _write_sheet(ws, port, order, groups):
         ws.cell(row, blister_col).value = group["blister_qty"]
         ws.cell(row, carton_qty_col).value = group["qty_per_carton"]
 
-        # Sydney's format includes per-row carton and quantity totals.
         ttl_ctn_col = _header_col(ws, "TTLCTN")
         ttl_qty_col = _header_col(ws, "TTLQTY")
         if ttl_ctn_col and ttl_ctn_col not in (unit_col, blister_col, carton_qty_col):
             ws.cell(row, ttl_ctn_col).value = group["carton_count"]
         if ttl_qty_col and ttl_qty_col not in (unit_col, blister_col, carton_qty_col):
             ws.cell(row, ttl_qty_col).value = group["qty_per_carton"] * group["carton_count"]
+
+    # Recreate the format's vertically grouped Colour appearance for consecutive
+    # rows of the same colour, without allowing old sample merges to misalign data.
+    row = data_start
+    while row < data_start + needed:
+        end_row = row
+        colour = str(ws.cell(row, 7).value or "")
+        while end_row + 1 < data_start + needed and str(ws.cell(end_row + 1, 7).value or "") == colour:
+            end_row += 1
+        if end_row > row and colour:
+            ws.merge_cells(start_row=row, start_column=7, end_row=end_row, end_column=7)
+        row = end_row + 1
 
     port_qty = sum(g["qty_per_carton"] * g["carton_count"] for g in groups)
     carton_total = sum(g["carton_count"] for g in groups)
@@ -283,12 +318,10 @@ def _write_sheet(ws, port, order, groups):
     ws["G38"] = port_qty
     ws["I38"] = carton_total
 
-    # Old sample weights must not be carried into a new order.
-    for row in (38,):
-        for col in range(1, ws.max_column + 1):
-            label = _norm(ws.cell(34, col).value)
-            if "GROSSWT" in label or "NETWT" in label:
-                ws.cell(row, col).value = None
+    for col in range(1, ws.max_column + 1):
+        label = _norm(ws.cell(34, col).value)
+        if "GROSSWT" in label or "NETWT" in label:
+            ws.cell(38, col).value = None
 
     ws.cell(total_row, 1).value = "TOTAL="
     total_ctn_col = _header_col(ws, "TTLCTN")
@@ -298,15 +331,14 @@ def _write_sheet(ws, port, order, groups):
     if total_qty_col and total_qty_col != total_ctn_col:
         ws.cell(total_row, total_qty_col).value = port_qty
 
-    # Preserve the existing print area and expand its bottom only when rows were inserted.
-    if ws.print_area and needed > available:
+    if ws.print_area and extra:
         try:
-            min_col, min_row, max_col, max_row = range_boundaries(str(ws.print_area).replace("$", "").split("!")[0])
-            ws.print_area = f"{get_column_letter(min_col)}{min_row}:{get_column_letter(max_col)}{max_row + (needed - available)}"
+            area_ref = str(ws.print_area).split("!")[-1].replace("$", "")
+            min_col, min_row, max_col, max_row = range_boundaries(area_ref)
+            ws.print_area = f"{get_column_letter(min_col)}{min_row}:{get_column_letter(max_col)}{max_row + extra}"
         except Exception:
             pass
     return port_qty, carton_total
-
 
 def generate_packing_list(order_upload, template_upload):
     order = parse_order_pdf(order_upload)
