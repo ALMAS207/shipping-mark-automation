@@ -186,25 +186,34 @@ def _find_rule_columns(ws):
 
 def extract_carton_rules(wb):
     rules = {}
+    size_pattern = re.compile(r"^(?:\\d+(?:\\.\\d+)?|XXS|XS|S|M|L|XL|XXL|\\d+XL)$", re.I)
+
     for ws in wb.worksheets:
         unit_col, blister_col, _ = _find_rule_columns(ws)
         size_col = _header_col(ws, "SIZE")
         if not unit_col or not blister_col or not size_col:
             continue
+
+        # Do not assume the carton table always begins on row 44.
+        # Some customer formats insert extra title/measurement rows above Summary.
         previous_size = ""
-        for row in range(44, ws.max_row + 1):
-            if "TOTAL" in str(ws.cell(row, 1).value or "").upper():
-                break
+        for row in range(1, ws.max_row + 1):
             raw_size = str(ws.cell(row, size_col).value or "").strip().replace('"', "")
-            if raw_size:
-                previous_size = raw_size
+            normalized_size = raw_size.upper().replace(" ", "")
+            if size_pattern.fullmatch(normalized_size):
+                previous_size = normalized_size
+
             unit = _num(ws.cell(row, unit_col).value)
             blister = _num(ws.cell(row, blister_col).value)
             if previous_size and unit > 0 and blister > 0:
-                key = (previous_size.upper(), unit)
+                key = (previous_size, unit)
                 rules[key] = max(rules.get(key, 0), blister)
+
     if not rules:
-        raise ValueError("Packing List Format-এর Summary থেকে Size + Unit Qty অনুযায়ী Carton Rule পাওয়া যায়নি।")
+        raise ValueError(
+            "Format-এর Summary থেকে Size + Unit Qty + Blister Qty পড়া যায়নি। "
+            "Unit Qty / Blister Qty / Size header এবং ডেটা একই Summary টেবিলে আছে কি না পরীক্ষা করুন।"
+        )
     return rules
 
 
