@@ -1,4 +1,9 @@
 import re
+import os
+import shutil
+import subprocess
+import tempfile
+import zipfile
 from io import BytesIO
 from copy import copy
 from pathlib import Path
@@ -29,6 +34,48 @@ def _num(value):
         return 0
     m = re.search(r"\d+(?:\.\d+)?", str(value).replace(",", ""))
     return int(float(m.group())) if m else 0
+
+
+def _load_template_workbook(template_upload):
+    """Load .xlsx/.xlsm directly; convert legacy binary .xls (including mislabeled .XLSX) via LibreOffice."""
+    raw = template_upload.getvalue()
+    if not raw:
+        raise ValueError("Packing List Format ফাইলটি খালি।")
+
+    if zipfile.is_zipfile(BytesIO(raw)):
+        is_xlsm = str(getattr(template_upload, "name", "")).lower().endswith(".xlsm")
+        try:
+            return load_workbook(BytesIO(raw), keep_vba=is_xlsm), is_xlsm
+        except Exception as exc:
+            raise ValueError(f"Excel Format ফাইলটি খোলা যায়নি: {exc}") from exc
+
+    # Legacy Excel .xls uses the OLE Compound File signature.
+    if raw[:8] == bytes.fromhex("D0CF11E0A1B11AE1"):
+        soffice = shutil.which("soffice") or shutil.which("libreoffice")
+        if not soffice:
+            raise ValueError(
+                "এটি পুরোনো binary .xls ফাইল (নাম .XLSX হলেও)। "
+                "Server-এ LibreOffice converter পাওয়া যাচ্ছে না; packages.txt-এ libreoffice-calc install নিশ্চিত করুন।"
+            )
+        with tempfile.TemporaryDirectory(prefix="packing_list_xls_") as temp_dir:
+            source_path = os.path.join(temp_dir, "packing_list_source.xls")
+            with open(source_path, "wb") as source_file:
+                source_file.write(raw)
+            profile = "file://" + os.path.join(temp_dir, "lo_profile")
+            result = subprocess.run(
+                [soffice, f"-env:UserInstallation={profile}", "--headless",
+                 "--convert-to", "xlsx", "--outdir", temp_dir, source_path],
+                capture_output=True, text=True, timeout=120
+            )
+            converted_path = os.path.join(temp_dir, "packing_list_source.xlsx")
+            if result.returncode != 0 or not os.path.exists(converted_path):
+                detail = (result.stderr or result.stdout or "Unknown conversion error").strip()
+                raise ValueError(f".xls থেকে .xlsx Conversion হয়নি: {detail}")
+            with open(converted_path, "rb") as converted_file:
+                converted_bytes = converted_file.read()
+        return load_workbook(BytesIO(converted_bytes)), False
+
+    raise ValueError("Format ফাইলটি বৈধ .xls / .xlsx / .xlsm নয়। Excel-এ খুলে Save As করে আবার Upload করুন।")
 
 
 def parse_order_pdf(upload):
@@ -342,8 +389,7 @@ def _write_sheet(ws, port, order, groups):
 
 def generate_packing_list(order_upload, template_upload):
     order = parse_order_pdf(order_upload)
-    template_bytes = template_upload.getvalue()
-    wb = load_workbook(BytesIO(template_bytes))
+    wb, output_is_xlsm = _load_template_workbook(template_upload)
     rules = extract_carton_rules(wb)
 
     groups_by_port = {}
@@ -410,14 +456,14 @@ def generate_packing_list(order_upload, template_upload):
     output = BytesIO()
     wb.save(output)
     output.seek(0)
-    return output.getvalue(), order, port_totals, sum(len(v) for v in groups_by_port.values())
+    return output.getvalue(), order, port_totals, sum(len(v) for v in groups_by_port.values()), output_is_xlsm
 
 
 def render_packing_list_module():
     st.markdown('<div id="packing-list-automation" class="sm-section-title">📦 Packing List Automation Pro</div>', unsafe_allow_html=True)
     st.markdown(
         "Shipping Mark Automation Pro-এর ভেতরে আলাদা Packing List Module। "
-        "এখানে Order Sheet PDF এবং Master Packing List Format (.xlsx) Upload করুন। "
+        "এখানে Order Sheet PDF এবং Master Packing List Format (.xls / .xlsx / .xlsm) Upload করুন। "
         "Shipping Mark-এর আগের Generation Logic এই Module পরিবর্তন করবে না।"
     )
     left, right = st.columns(2, gap="large")
@@ -428,8 +474,8 @@ def render_packing_list_module():
         )
     with right:
         template_file = st.file_uploader(
-            "📊 Packing List Format Upload (Excel)", type=["xlsx", "xlsm"], key="pl_template_xlsx",
-            help="Format-টি Excel থেকে .xlsx হিসেবে Save করে Upload করুন; পুরোনো .xls সরাসরি edit করা যাবে না।"
+            "📊 Packing List Format Upload (Excel)", type=["xls", "xlsx", "xlsm"], key="pl_template_xlsx",
+            help="পুরোনো .xls, আধুনিক .xlsx এবং Macro-enabled .xlsm—সবই Upload করতে পারবেন।"
         )
     st.caption("Carton Rule: Format-এর Size + Unit Qty অনুযায়ী 60/50/40 Blister-এর সর্বোচ্চ নিয়ম নেওয়া হবে। বাকি Quantity দিয়ে Loose Carton হিসাব হবে।")
     if st.button("🚀 Packing List তৈরি করুন", type="primary", use_container_width=True, key="generate_packing_list"):
@@ -438,7 +484,7 @@ def render_packing_list_module():
         else:
             try:
                 with st.spinner("Order Pack, Port Split, Carton ও Loose Carton হিসাব করা হচ্ছে..."):
-                    output, order, port_totals, row_count = generate_packing_list(order_file, template_file)
+                    output, order, port_totals, row_count, output_is_xlsm = generate_packing_list(order_file, template_file)
                 st.success(
                     f"সফল! Order {order['order_no']} | Style {order['style']} | "
                     f"মোট {order['order_total']:,} pcs | {row_count}টি Packing List Summary Row তৈরি হয়েছে।"
@@ -449,8 +495,8 @@ def render_packing_list_module():
                 st.download_button(
                     "⬇️ Packing List Excel Download",
                     data=output,
-                    file_name=f"{order['order_no']}_{order['style']}_Packing_List.xlsx",
-                    mime="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+                    file_name=f"{order['order_no']}_{order['style']}_Packing_List.{'xlsm' if output_is_xlsm else 'xlsx'}",
+                    mime="application/vnd.ms-excel.sheet.macroEnabled.12" if output_is_xlsm else "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
                     use_container_width=True,
                     key="download_packing_list",
                 )
