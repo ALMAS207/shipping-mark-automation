@@ -36,7 +36,7 @@ def parse_order_pdf(upload):
     doc.close()
 
     order_numbers = set(re.findall(r"ORDER NUMBER\s*:\s*(\d+)", text_all, re.I))
-    departments = set(re.findall(r"(?m)^\s*DEPARTMENT\s*:\s*(\d+)", text_all, re.I))
+    departments = set(re.findall(r"(?<!MINOR )DEPARTMENT\s*:\s*(\d+)", text_all, re.I))
     if not order_numbers:
         raise ValueError("PDF থেকে ORDER NUMBER পাওয়া যায়নি।")
     if len(order_numbers) != 1:
