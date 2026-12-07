@@ -224,6 +224,58 @@ def _header_col(ws, token):
             matches.append(col)
     return matches[-1] if matches else None
 
+
+def _build_carton_measure_lookup(wb):
+    """Read carton measurement values already present in the user's own format."""
+    exact = defaultdict(list)
+    by_size_unit = defaultdict(list)
+    for ws in wb.worksheets:
+        unit_col, blister_col, _ = _find_rule_columns(ws)
+        dim_col = _header_col(ws, "CORTONMAS")
+        if not unit_col or not blister_col or not dim_col:
+            continue
+        previous_size = ""
+        for row in range(44, ws.max_row + 1):
+            if "TOTAL" in str(ws.cell(row, 1).value or "").upper():
+                break
+            raw_size = str(ws.cell(row, 10).value or "").strip().replace('"', "")
+            if raw_size and raw_size != '"':
+                previous_size = raw_size
+            size = previous_size.upper()
+            unit = _num(ws.cell(row, unit_col).value)
+            blister = _num(ws.cell(row, blister_col).value)
+            measurement = ws.cell(row, dim_col).value
+            if size and unit > 0 and blister > 0 and isinstance(measurement, str):
+                measurement = measurement.strip()
+                if measurement and not measurement.startswith("="):
+                    exact[(size, unit, blister)].append(measurement)
+                    by_size_unit[(size, unit)].append(measurement)
+
+    def majority(values):
+        if not values:
+            return None
+        counts = defaultdict(int)
+        for value in values:
+            counts[value] += 1
+        highest = max(counts.values())
+        winners = [value for value, count in counts.items() if count == highest]
+        return winners[0] if len(winners) == 1 else None
+
+    exact_result = {key: majority(values) for key, values in exact.items()}
+    size_result = {key: majority(values) for key, values in by_size_unit.items()}
+    return exact_result, size_result
+
+
+def _top_weight_columns(ws):
+    gross_col = net_col = None
+    for col in range(1, ws.max_column + 1):
+        header = _norm(ws.cell(34, col).value)
+        if "GROSSWT" in header:
+            gross_col = col
+        elif "NETWT" in header:
+            net_col = col
+    return gross_col, net_col
+
 def _port_for_sheet(sheet_name):
     n = _norm(sheet_name)
     for port in PORT_ALIASES:
@@ -274,7 +326,7 @@ def _carton_groups(records, port, rules):
     return groups
 
 
-def _write_sheet(ws, port, order, groups):
+def _write_sheet(ws, port, order, groups, measurement_lookup):
     total_row = None
     for row in range(44, ws.max_row + 1):
         if "TOTAL" in str(ws.cell(row, 1).value or "").upper():
@@ -344,6 +396,18 @@ def _write_sheet(ws, port, order, groups):
         if ttl_qty_col and ttl_qty_col not in (unit_col, blister_col, carton_qty_col):
             ws.cell(row, ttl_qty_col).value = group["qty_per_carton"] * group["carton_count"]
 
+        ttl_blister_col = _header_col(ws, "TTLBLISTERQTY")
+        if ttl_blister_col and ttl_blister_col not in (unit_col, blister_col, carton_qty_col, ttl_ctn_col, ttl_qty_col):
+            ws.cell(row, ttl_blister_col).value = group["blister_qty"] * group["carton_count"]
+
+        carton_measure_col = _header_col(ws, "CORTONMAS")
+        if carton_measure_col:
+            exact_map, size_map = measurement_lookup
+            key = (group["size"].upper(), group["unit_qty"], group["blister_qty"])
+            fallback_key = (group["size"].upper(), group["unit_qty"])
+            measurement = exact_map.get(key) or size_map.get(fallback_key)
+            ws.cell(row, carton_measure_col).value = measurement
+
     # Recreate the format's vertically grouped Colour appearance for consecutive
     # rows of the same colour, without allowing old sample merges to misalign data.
     row = data_start
@@ -365,10 +429,18 @@ def _write_sheet(ws, port, order, groups):
     ws["G38"] = port_qty
     ws["I38"] = carton_total
 
-    for col in range(1, ws.max_column + 1):
-        label = _norm(ws.cell(34, col).value)
-        if "GROSSWT" in label or "NETWT" in label:
-            ws.cell(38, col).value = None
+    # Keep template gross/net weight formulas and update their total-row references.
+    gross_col, net_col = _top_weight_columns(ws)
+    total_ctn_col = _header_col(ws, "TTLCTN")
+    if total_ctn_col:
+        for weight_col in (gross_col, net_col):
+            if not weight_col:
+                continue
+            old_formula = ws.cell(38, weight_col).value
+            if isinstance(old_formula, str) and old_formula.startswith("="):
+                multiplier = re.search(r"\*\s*([0-9]+(?:\.[0-9]+)?)", old_formula)
+                if multiplier:
+                    ws.cell(38, weight_col).value = f"=+{get_column_letter(total_ctn_col)}{total_row}*{multiplier.group(1)}"
 
     ws.cell(total_row, 1).value = "TOTAL="
     total_ctn_col = _header_col(ws, "TTLCTN")
@@ -377,6 +449,12 @@ def _write_sheet(ws, port, order, groups):
         ws.cell(total_row, total_ctn_col).value = carton_total
     if total_qty_col and total_qty_col != total_ctn_col:
         ws.cell(total_row, total_qty_col).value = port_qty
+    ttl_blister_col = _header_col(ws, "TTLBLISTERQTY")
+    if ttl_blister_col:
+        ws.cell(total_row, ttl_blister_col).value = sum(g["blister_qty"] * g["carton_count"] for g in groups)
+    carton_measure_col = _header_col(ws, "CORTONMAS")
+    if carton_measure_col:
+        ws.cell(total_row, carton_measure_col).value = None
 
     if ws.print_area and extra:
         try:
@@ -392,6 +470,7 @@ def generate_packing_list(order_upload, template_upload):
     wb, output_is_xlsm = _load_template_workbook(template_upload)
     rules = extract_carton_rules(wb)
 
+    measurement_lookup = _build_carton_measure_lookup(wb)
     groups_by_port = {}
     for port in PORT_ALIASES:
         groups_by_port[port] = _carton_groups(order["records"], port, rules)
@@ -401,7 +480,7 @@ def generate_packing_list(order_upload, template_upload):
         port = _port_for_sheet(ws.title)
         if not port:
             continue
-        port_totals[port] = _write_sheet(ws, port, order, groups_by_port.get(port, []))
+        port_totals[port] = _write_sheet(ws, port, order, groups_by_port.get(port, []), measurement_lookup)
 
     missing = sorted(set(PORT_ALIASES) - set(port_totals))
     if missing:
