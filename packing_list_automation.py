@@ -415,6 +415,38 @@ def _write_sheet(ws, port, order, groups, measurement_lookup):
             measurement = exact_map.get(key) or size_map.get(fallback_key)
             ws.cell(row, carton_measure_col).value = measurement
 
+    # Remove unused blank template rows so the summary has no empty carton lines.
+    surplus = max(0, (total_row - data_start) - needed)
+    if surplus:
+        lower_merges = []
+        for rng in list(ws.merged_cells.ranges):
+            if rng.min_row >= total_row:
+                lower_merges.append((rng.min_col, rng.min_row - surplus, rng.max_col, rng.max_row - surplus))
+                ws.unmerge_cells(str(rng))
+        delete_at = data_start + needed
+        ws.delete_rows(delete_at, surplus)
+        for min_col, min_row, max_col, max_row in lower_merges:
+            ws.merge_cells(start_row=min_row, start_column=min_col,
+                           end_row=max_row, end_column=max_col)
+        total_row -= surplus
+
+    # Use one consistent font for every Colour cell, matching the strongest
+    # existing Colour style in the supplied template (prevents tiny/large mix).
+    colour_font_candidates = []
+    for sample_row in range(44, min(ws.max_row, 44 + max(needed, 1)) + 1):
+        sample_cell = ws.cell(sample_row, colour_col)
+        if sample_cell.value not in (None, ""):
+            colour_font_candidates.append(copy(sample_cell.font))
+    if not colour_font_candidates:
+        for sample_row in range(44, min(total_row, 60) + 1):
+            sample_cell = ws.cell(sample_row, colour_col)
+            if sample_cell.has_style:
+                colour_font_candidates.append(copy(sample_cell.font))
+    uniform_colour_font = max(
+        colour_font_candidates,
+        key=lambda f: ((f.sz or 0), bool(f.bold), bool(f.italic))
+    ) if colour_font_candidates else Font(name="Arial", size=11, bold=True)
+
     # Match the supplied format: merge Colour vertically only for consecutive
     # carton rows belonging to the same Colour + Key Code group. A new Key Code
     # starts a new Colour cell, even when the Colour text remains unchanged.
@@ -431,6 +463,8 @@ def _write_sheet(ws, port, order, groups, measurement_lookup):
             end_row += 1
         if end_row > row and colour:
             ws.merge_cells(start_row=row, start_column=colour_col, end_row=end_row, end_column=colour_col)
+        if colour:
+            ws.cell(row, colour_col).font = copy(uniform_colour_font)
             ws.cell(row, colour_col).alignment = Alignment(horizontal="center", vertical="center", wrap_text=True)
         row = end_row + 1
 
@@ -470,11 +504,12 @@ def _write_sheet(ws, port, order, groups, measurement_lookup):
     if carton_measure_col:
         ws.cell(total_row, carton_measure_col).value = None
 
-    if ws.print_area and extra:
+    row_delta = needed - available
+    if ws.print_area and row_delta:
         try:
             area_ref = str(ws.print_area).split("!")[-1].replace("$", "")
             min_col, min_row, max_col, max_row = range_boundaries(area_ref)
-            ws.print_area = f"{get_column_letter(min_col)}{min_row}:{get_column_letter(max_col)}{max_row + extra}"
+            ws.print_area = f"{get_column_letter(min_col)}{min_row}:{get_column_letter(max_col)}{max_row + row_delta}"
         except Exception:
             pass
     return port_qty, carton_total
