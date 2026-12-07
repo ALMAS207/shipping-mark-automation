@@ -8,6 +8,7 @@ from io import BytesIO
 from copy import copy
 from pathlib import Path
 from collections import defaultdict
+from types import SimpleNamespace
 
 import streamlit as st
 import fitz
@@ -187,17 +188,23 @@ def extract_carton_rules(wb):
     rules = {}
     for ws in wb.worksheets:
         unit_col, blister_col, _ = _find_rule_columns(ws)
-        if not unit_col or not blister_col:
+        size_col = _header_col(ws, "SIZE")
+        if not unit_col or not blister_col or not size_col:
             continue
+        previous_size = ""
         for row in range(44, ws.max_row + 1):
-            size = str(ws.cell(row, 10).value or "").strip().replace('"', "")
+            if "TOTAL" in str(ws.cell(row, 1).value or "").upper():
+                break
+            raw_size = str(ws.cell(row, size_col).value or "").strip().replace('"', "")
+            if raw_size:
+                previous_size = raw_size
             unit = _num(ws.cell(row, unit_col).value)
             blister = _num(ws.cell(row, blister_col).value)
-            if size and unit > 0 and blister > 0:
-                key = (size.upper(), unit)
+            if previous_size and unit > 0 and blister > 0:
+                key = (previous_size.upper(), unit)
                 rules[key] = max(rules.get(key, 0), blister)
     if not rules:
-        raise ValueError("Packing List Format-এর Summary থেকে Size + Unit Qty অনুযায়ী 60/50/40 Carton Rule পাওয়া যায়নি।")
+        raise ValueError("Packing List Format-এর Summary থেকে Size + Unit Qty অনুযায়ী Carton Rule পাওয়া যায়নি।")
     return rules
 
 
@@ -549,8 +556,8 @@ def _write_sheet(ws, port, order, groups, measurement_lookup):
             pass
     return port_qty, carton_total
 
-def generate_packing_list(order_upload, template_upload):
-    order = parse_order_pdf(order_upload)
+def generate_packing_list(order_upload, template_upload, parsed_order=None):
+    order = parsed_order if parsed_order is not None else parse_order_pdf(order_upload)
     wb, output_is_xlsm = _load_template_workbook(template_upload)
     # Ask Excel/LibreOffice to recalculate preserved Gross/Net weight formulas on open.
     wb.calculation.fullCalcOnLoad = True
@@ -634,80 +641,86 @@ def generate_packing_list(order_upload, template_upload):
 
 
 
-def _template_style_number(template_upload):
-    wb, _ = _load_template_workbook(template_upload)
+def _template_style_number_from_workbook(wb, filename):
     found = set()
     for ws in wb.worksheets:
-        for row in ws.iter_rows():
-            for cell in row:
-                value = str(cell.value or "").strip()
-                match = re.search(r"STYLE\s*NO\.?\s*[:.]?\s*([A-Z0-9-]+)", value, re.I)
+        for row in ws.iter_rows(min_row=1, max_row=min(ws.max_row, 40), values_only=True):
+            for value in row:
+                match = re.search(r"STYLE\s*NO\.?\s*[:.]?\s*([A-Z0-9-]+)", str(value or "").strip(), re.I)
                 if match:
                     found.add(match.group(1).upper())
     if len(found) == 1:
         return next(iter(found))
     if len(found) > 1:
-        raise ValueError(f"{template_upload.name}: Format-এ একাধিক Style Number পাওয়া গেছে: {', '.join(sorted(found))}")
+        raise ValueError(f"{filename}: Format-এ একাধিক Style Number পাওয়া গেছে: {', '.join(sorted(found))}")
     return None
 
 
-def generate_packing_list_batch(order_uploads, template_uploads):
-    """Match many Order PDFs to templates by Style Number and return independent workbooks."""
+def _prepare_template_for_batch(template_upload):
+    # Convert legacy .xls once per uploaded Format, not once per Order.
+    wb, is_xlsm = _load_template_workbook(template_upload)
+    style = _template_style_number_from_workbook(wb, template_upload.name)
+    buffer = BytesIO()
+    wb.save(buffer)
+    payload = buffer.getvalue()
+    normalized_name = str(Path(template_upload.name).with_suffix(".xlsm" if is_xlsm else ".xlsx"))
+    prepared = SimpleNamespace(name=normalized_name, getvalue=lambda data=payload: data)
+    return prepared, style
+
+
+def generate_packing_list_batch(order_uploads, template_uploads, progress_callback=None):
     if not order_uploads:
         raise ValueError("কমপক্ষে একটি Order Sheet PDF Upload করুন।")
     if not template_uploads:
         raise ValueError("কমপক্ষে একটি Packing List Format Upload করুন।")
 
-    parsed_orders = [(upload, parse_order_pdf(upload)) for upload in order_uploads]
-    template_styles = [(upload, _template_style_number(upload)) for upload in template_uploads]
+    parsed_orders = []
+    for index, upload in enumerate(order_uploads, start=1):
+        if progress_callback:
+            progress_callback(f"Order PDF পড়ছি: {index}/{len(order_uploads)} — {upload.name}", 0.1 * index / len(order_uploads))
+        parsed_orders.append((upload, parse_order_pdf(upload)))
 
-    if len(template_uploads) == 1:
-        single_template_style = template_styles[0][1]
+    prepared_templates = []
+    for index, upload in enumerate(template_uploads, start=1):
+        if progress_callback:
+            progress_callback(f"Format প্রস্তুত করছি: {index}/{len(template_uploads)} — {upload.name}", 0.1 + 0.15 * index / len(template_uploads))
+        prepared_templates.append(_prepare_template_for_batch(upload))
+
+    if len(prepared_templates) == 1:
+        single_template_style = prepared_templates[0][1]
         template_for_style = None
     else:
         template_for_style = defaultdict(list)
-        for upload, style in template_styles:
+        for prepared, style in prepared_templates:
             if not style:
-                raise ValueError(
-                    f"{upload.name}: Format থেকে Style Number শনাক্ত করা যায়নি। "
-                    "প্রতিটি Format-এর উপরে STYLE NO. লেখা থাকতে হবে।"
-                )
-            template_for_style[style].append(upload)
+                raise ValueError(f"{prepared.name}: Format থেকে Style Number শনাক্ত করা যায়নি।")
+            template_for_style[style].append(prepared)
 
-    results = []
-    errors = []
-    for order_upload, order in parsed_orders:
-        if len(template_uploads) == 1:
-            selected_template = template_uploads[0]
+    results, errors = [], []
+    for index, (order_upload, order) in enumerate(parsed_orders, start=1):
+        if len(prepared_templates) == 1:
+            selected_template = prepared_templates[0][0]
             if single_template_style and single_template_style != order["style"].upper():
-                errors.append((
-                    order_upload.name, order["style"],
-                    f"একটি Format-এর Style {single_template_style}, কিন্তু Order-এর Style {order['style']}। একই Style-এর Format দিন।"
-                ))
+                errors.append((order_upload.name, order["style"], f"Format Style {single_template_style} এবং Order Style {order['style']} মিলছে না।"))
                 continue
             if len(parsed_orders) > 1 and not single_template_style:
-                errors.append((
-                    order_upload.name, order["style"],
-                    "একটি Format-এর Style Number শনাক্ত করা যায়নি; একাধিক Order-এর জন্য নিরাপদে মিলানো যাচ্ছে না।"
-                ))
+                errors.append((order_upload.name, order["style"], "একাধিক Order-এর জন্য Format Style Number শনাক্ত করা যায়নি।"))
                 continue
         else:
             matches = template_for_style.get(order["style"].upper(), [])
             if len(matches) != 1:
-                reason = "Format পাওয়া যায়নি" if not matches else "একই Style-এর একাধিক Format পাওয়া গেছে"
-                errors.append((order_upload.name, order["style"], reason))
+                errors.append((order_upload.name, order["style"], "Format পাওয়া যায়নি" if not matches else "একই Style-এর একাধিক Format পাওয়া গেছে"))
                 continue
             selected_template = matches[0]
         try:
+            if progress_callback:
+                progress_callback(f"Packing List তৈরি হচ্ছে: {index}/{len(parsed_orders)} — Order {order['order_no']} / Style {order['style']}", 0.25 + 0.7 * index / len(parsed_orders))
             output, generated_order, port_totals, row_count, output_is_xlsm = generate_packing_list(
-                order_upload, selected_template
+                order_upload, selected_template, parsed_order=order
             )
             extension = "xlsm" if output_is_xlsm else "xlsx"
             filename = f"{generated_order['order_no']}_{generated_order['style']}_Packing_List.{extension}"
-            results.append({
-                "filename": filename, "data": output, "order": generated_order,
-                "port_totals": port_totals, "row_count": row_count,
-            })
+            results.append({"filename": filename, "data": output, "order": generated_order, "port_totals": port_totals, "row_count": row_count})
         except Exception as exc:
             errors.append((order_upload.name, order["style"], str(exc)))
 
@@ -715,11 +728,15 @@ def generate_packing_list_batch(order_uploads, template_uploads):
         detail = "\n".join(f"{name} ({style}): {reason}" for name, style, reason in errors)
         raise ValueError("কোনো Packing List তৈরি হয়নি:\n" + detail)
 
+    if progress_callback:
+        progress_callback("সব Packing List তৈরি হয়েছে; ZIP ফাইল প্রস্তুত হচ্ছে...", 0.98)
     archive = BytesIO()
     with zipfile.ZipFile(archive, "w", compression=zipfile.ZIP_DEFLATED) as bundle:
         for result in results:
             bundle.writestr(result["filename"], result["data"])
     archive.seek(0)
+    if progress_callback:
+        progress_callback("সম্পন্ন", 1.0)
     return results, errors, archive.getvalue()
 
 
@@ -751,8 +768,17 @@ def render_packing_list_module():
             st.error("কমপক্ষে একটি Order Sheet PDF এবং একটি Packing List Format Upload করুন।")
         else:
             try:
-                with st.spinner(f"{len(order_files)}টি Order এবং {len(template_files)}টি Format মিলিয়ে Packing List তৈরি হচ্ছে..."):
-                    results, errors, zip_data = generate_packing_list_batch(order_files, template_files)
+                progress_text = st.empty()
+                progress_bar = st.progress(0.0)
+                def update_batch_progress(message, fraction):
+                    progress_text.info(message)
+                    progress_bar.progress(max(0.0, min(1.0, float(fraction))))
+                with st.spinner(f"{len(order_files)}টি Order এবং {len(template_files)}টি Format প্রসেস হচ্ছে..."):
+                    results, errors, zip_data = generate_packing_list_batch(
+                        order_files, template_files, progress_callback=update_batch_progress
+                    )
+                progress_text.success("Generation সম্পন্ন হয়েছে।")
+                progress_bar.progress(1.0)
                 st.success(f"সফল! {len(results)}টি Packing List তৈরি হয়েছে।")
                 st.download_button(
                     "⬇️ সব Packing List একসঙ্গে ZIP Download",
