@@ -91,9 +91,11 @@ def parse_order_pdf(upload):
                 f"Pack {pack['pack_no']}: Order Qty {total_qty:,}, কিন্তু Port split {sum(locations.values()):,}। "
                 "ভুল Packing List তৈরি না করে Generation বন্ধ করা হয়েছে।"
             )
+        description_match = re.search(r"KEYCODE:\\s*\\d+\\s+[A-Z0-9]+\\s+(.*?)\\s+FLAT PACK", block, re.I)
         records.append({
             "pack_no": pack["pack_no"], "keycode": keycode, "style": style,
             "colour": colour, "size": size, "unit_qty": unit_qty,
+            "description": description_match.group(1).strip() if description_match else "",
             "total_qty": total_qty, "locations": dict(locations),
         })
 
@@ -109,22 +111,21 @@ def parse_order_pdf(upload):
         raise ValueError(f"PDF Order Total {order_total:,}, কিন্তু Pack Total {parsed_total:,}।")
     return {
         "order_no": next(iter(order_numbers)), "department": sorted(departments)[0],
-        "style": next(iter(styles)), "description": "",
+        "style": next(iter(styles)), "description": records[0].get("description", ""),
         "records": records, "order_total": order_total,
     }
 
 
 def _find_rule_columns(ws):
     unit_col = blister_col = carton_qty_col = None
-    for row in (42, 43):
-        for col in range(1, ws.max_column + 1):
-            value = _norm(ws.cell(row, col).value)
-            if "UNITQTY" in value:
-                unit_col = col
-            if "BLISTER" in value:
-                blister_col = col
-            if "QTYIN" in value:
-                carton_qty_col = col
+    for col in range(1, ws.max_column + 1):
+        h42, h43 = _norm(ws.cell(42, col).value), _norm(ws.cell(43, col).value)
+        if "TTL" not in h42 and ("UNITQTY" in h42 or ("UNIT" in h42 and "QTY" in h43)):
+            unit_col = col
+        if "TTL" not in h42 and ("BLISTERQTY" in h42 or ("BLISTER" in h42 and "QTY" in h43)):
+            blister_col = col
+        if "QTYIN" in h42 and "CTN" in h43:
+            carton_qty_col = col
     return unit_col, blister_col, carton_qty_col
 
 
@@ -162,10 +163,14 @@ def _copy_row_style(ws, source_row, target_row):
 
 
 def _header_col(ws, token):
-    for row in (42, 43):
-        for col in range(1, ws.max_column + 1):
-            if token in _norm(ws.cell(row, col).value):
-                return col
+    for col in range(1, ws.max_column + 1):
+        h42, h43 = _norm(ws.cell(42, col).value), _norm(ws.cell(43, col).value)
+        if token == "TTLCTN" and h42 == "TTL" and h43 == "CTN":
+            return col
+        if token == "TTLQTY" and h42 == "TTL" and h43 == "QTY":
+            return col
+        if token not in ("TTLCTN", "TTLQTY") and token in (h42 + h43):
+            return col
     return None
 
 
