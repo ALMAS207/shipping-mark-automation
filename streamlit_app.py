@@ -6,6 +6,7 @@ import zipfile
 from collections import Counter, defaultdict
 
 import streamlit as st
+from packing_list_automation import render_packing_list_module
 import xlrd
 from openpyxl import load_workbook
 from openpyxl.drawing.image import Image as XLImage
@@ -1514,3 +1515,8 @@ with st.expander("Software-এর নিয়ম / Automatic Column Mapping", expa
     - শুধু Dimension-এর শেষ মাপ 10 CM বা 13 CM হলে ওই Shipping Mark-এর print scale 10% কমবে; অন্য Measurement-এর scale, মূল print area, page setup এবং layout অপরিবর্তিত থাকবে
     - Shipping Mark Format-এর Hanger Logo-এর অবস্থান ও অনুপাত অপরিবর্তিত থাকবে
     """)
+
+
+# Independent Packing List Automation Pro module; existing Shipping Mark workflow remains unchanged.
+st.divider()
+render_packing_list_module()
