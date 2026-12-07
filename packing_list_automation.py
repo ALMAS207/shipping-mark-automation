@@ -563,48 +563,136 @@ def generate_packing_list(order_upload, template_upload):
     return output.getvalue(), order, port_totals, sum(len(v) for v in groups_by_port.values()), output_is_xlsm
 
 
+
+def _template_style_number(template_upload):
+    wb, _ = _load_template_workbook(template_upload)
+    found = set()
+    for ws in wb.worksheets:
+        for row in ws.iter_rows():
+            for cell in row:
+                value = str(cell.value or "").strip()
+                match = re.search(r"STYLE\s*NO\.?\s*[:.]?\s*([A-Z0-9-]+)", value, re.I)
+                if match:
+                    found.add(match.group(1).upper())
+    if len(found) == 1:
+        return next(iter(found))
+    if len(found) > 1:
+        raise ValueError(f"{template_upload.name}: Format-এ একাধিক Style Number পাওয়া গেছে: {', '.join(sorted(found))}")
+    return None
+
+
+def generate_packing_list_batch(order_uploads, template_uploads):
+    """Match many Order PDFs to templates by Style Number and return independent workbooks."""
+    if not order_uploads:
+        raise ValueError("কমপক্ষে একটি Order Sheet PDF Upload করুন।")
+    if not template_uploads:
+        raise ValueError("কমপক্ষে একটি Packing List Format Upload করুন।")
+
+    parsed_orders = [(upload, parse_order_pdf(upload)) for upload in order_uploads]
+    template_styles = [(upload, _template_style_number(upload)) for upload in template_uploads]
+
+    if len(template_uploads) == 1:
+        template_for_style = None  # One supplied format is reusable for every uploaded order.
+    else:
+        template_for_style = defaultdict(list)
+        for upload, style in template_styles:
+            if not style:
+                raise ValueError(
+                    f"{upload.name}: Format থেকে Style Number শনাক্ত করা যায়নি। "
+                    "প্রতিটি Format-এর উপরে STYLE NO. লেখা থাকতে হবে।"
+                )
+            template_for_style[style].append(upload)
+
+    results = []
+    errors = []
+    for order_upload, order in parsed_orders:
+        if len(template_uploads) == 1:
+            selected_template = template_uploads[0]
+        else:
+            matches = template_for_style.get(order["style"].upper(), [])
+            if len(matches) != 1:
+                reason = "Format পাওয়া যায়নি" if not matches else "একই Style-এর একাধিক Format পাওয়া গেছে"
+                errors.append((order_upload.name, order["style"], reason))
+                continue
+            selected_template = matches[0]
+        try:
+            output, generated_order, port_totals, row_count, output_is_xlsm = generate_packing_list(
+                order_upload, selected_template
+            )
+            extension = "xlsm" if output_is_xlsm else "xlsx"
+            filename = f"{generated_order['order_no']}_{generated_order['style']}_Packing_List.{extension}"
+            results.append({
+                "filename": filename, "data": output, "order": generated_order,
+                "port_totals": port_totals, "row_count": row_count,
+            })
+        except Exception as exc:
+            errors.append((order_upload.name, order["style"], str(exc)))
+
+    if not results and errors:
+        detail = "\n".join(f"{name} ({style}): {reason}" for name, style, reason in errors)
+        raise ValueError("কোনো Packing List তৈরি হয়নি:\n" + detail)
+
+    archive = BytesIO()
+    with zipfile.ZipFile(archive, "w", compression=zipfile.ZIP_DEFLATED) as bundle:
+        for result in results:
+            bundle.writestr(result["filename"], result["data"])
+    archive.seek(0)
+    return results, errors, archive.getvalue()
+
+
 def render_packing_list_module():
     st.markdown('<div id="packing-list-automation" class="sm-section-title">📦 Packing List Automation Pro</div>', unsafe_allow_html=True)
     st.markdown(
         "Shipping Mark Automation Pro-এর ভেতরে আলাদা Packing List Module। "
-        "এখানে Order Sheet PDF এবং Master Packing List Format (.xls / .xlsx / .xlsm) Upload করুন। "
-        "Shipping Mark-এর আগের Generation Logic এই Module পরিবর্তন করবে না।"
+        "একসঙ্গে একাধিক Order Sheet PDF এবং Master Packing List Format (.xls / .xlsx / .xlsm) Upload করুন। "
+        "একই Style Number-এর Format দিয়ে সংশ্লিষ্ট Order তৈরি হবে। Shipping Mark-এর আগের Generation Logic অপরিবর্তিত থাকবে।"
     )
     left, right = st.columns(2, gap="large")
     with left:
-        order_file = st.file_uploader(
-            "📄 Order Sheet Upload (PDF)", type=["pdf"], key="pl_order_pdf",
-            help="Kmart Order Sheet PDF Upload করুন।"
+        order_files = st.file_uploader(
+            "📄 Order Sheet Upload (একাধিক PDF)", type=["pdf"], accept_multiple_files=True,
+            key="pl_order_pdfs", help="একসঙ্গে ১০–২০টি বা প্রয়োজনমতো Order Sheet PDF Upload করুন।"
         )
     with right:
-        template_file = st.file_uploader(
-            "📊 Packing List Format Upload (Excel)", type=["xls", "xlsx", "xlsm"], key="pl_template_xlsx",
-            help="পুরোনো .xls, আধুনিক .xlsx এবং Macro-enabled .xlsm—সবই Upload করতে পারবেন।"
+        template_files = st.file_uploader(
+            "📊 Packing List Format Upload (একাধিক Excel)", type=["xls", "xlsx", "xlsm"],
+            accept_multiple_files=True, key="pl_template_excels",
+            help="একসঙ্গে ১০–২০টি Format Upload করুন। প্রতিটি Format-এ STYLE NO. থাকতে হবে। একটি Format দিলে সেটি সব Order-এর জন্য ব্যবহার হবে।"
         )
-    st.caption("Carton Rule: Format-এর Size + Unit Qty অনুযায়ী 60/50/40 Blister-এর সর্বোচ্চ নিয়ম নেওয়া হবে। বাকি Quantity দিয়ে Loose Carton হিসাব হবে।")
-    if st.button("🚀 Packing List তৈরি করুন", type="primary", use_container_width=True, key="generate_packing_list"):
-        if not order_file or not template_file:
-            st.error("Order Sheet PDF এবং Packing List Format—দুইটি ফাইলই Upload করুন।")
+    st.caption(
+        "একটি Format Upload করলে সেটি সব Order-এ ব্যবহার হবে। একাধিক Format Upload করলে Software Style Number মিলিয়ে Format বেছে নেবে। "
+        "প্রতিটি Order-এর Packing List আলাদা Excel হবে; সবগুলো ZIP-এ একসঙ্গে পাওয়া যাবে।"
+    )
+    if st.button("🚀 সব Order-এর Packing List তৈরি করুন", type="primary", use_container_width=True, key="generate_packing_list_batch"):
+        if not order_files or not template_files:
+            st.error("কমপক্ষে একটি Order Sheet PDF এবং একটি Packing List Format Upload করুন।")
         else:
             try:
-                with st.spinner("Order Pack, Port Split, Carton ও Loose Carton হিসাব করা হচ্ছে..."):
-                    output, order, port_totals, row_count, output_is_xlsm = generate_packing_list(order_file, template_file)
-                st.success(
-                    f"সফল! Order {order['order_no']} | Style {order['style']} | "
-                    f"মোট {order['order_total']:,} pcs | {row_count}টি Packing List Summary Row তৈরি হয়েছে।"
-                )
-                cols = st.columns(4)
-                for col, (port, (qty, cartons)) in zip(cols, port_totals.items()):
-                    col.metric(port, f"{qty:,} pcs", f"{cartons} cartons")
+                with st.spinner(f"{len(order_files)}টি Order এবং {len(template_files)}টি Format মিলিয়ে Packing List তৈরি হচ্ছে..."):
+                    results, errors, zip_data = generate_packing_list_batch(order_files, template_files)
+                st.success(f"সফল! {len(results)}টি Packing List তৈরি হয়েছে।")
                 st.download_button(
-                    "⬇️ Packing List Excel Download",
-                    data=output,
-                    file_name=f"{order['order_no']}_{order['style']}_Packing_List.{'xlsm' if output_is_xlsm else 'xlsx'}",
-                    mime="application/vnd.ms-excel.sheet.macroEnabled.12" if output_is_xlsm else "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
-                    use_container_width=True,
-                    key="download_packing_list",
+                    "⬇️ সব Packing List একসঙ্গে ZIP Download",
+                    data=zip_data, file_name="Packing_Lists_Batch.zip",
+                    mime="application/zip", use_container_width=True, key="download_packing_list_batch_zip",
                 )
-                st.info("QC REPORT Sheet-এ Order Total, Port-wise Quantity এবং Carton Check দেখুন।")
+                for result in results:
+                    order = result["order"]
+                    with st.expander(f"✅ Order {order['order_no']} | Style {order['style']} | {order['order_total']:,} pcs"):
+                        cols = st.columns(4)
+                        for col, (port, (qty, cartons)) in zip(cols, result["port_totals"].items()):
+                            col.metric(port, f"{qty:,} pcs", f"{cartons} cartons")
+                        ext = result["filename"].rsplit(".", 1)[-1].lower()
+                        mime = "application/vnd.ms-excel.sheet.macroEnabled.12" if ext == "xlsm" else "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
+                        st.download_button(
+                            f"⬇️ {result['filename']}", data=result["data"],
+                            file_name=result["filename"], mime=mime,
+                            key=f"download_{order['order_no']}_{order['style']}",
+                        )
+                if errors:
+                    st.warning(f"{len(errors)}টি Order তৈরি হয়নি। নিচে কারণ দেওয়া হলো:")
+                    for filename, style, reason in errors:
+                        st.error(f"{filename} | Style {style}: {reason}")
             except Exception as exc:
-                st.error(f"Packing List তৈরি হয়নি: {exc}")
-                st.warning("Format-এ সংশ্লিষ্ট Size + Unit Qty-এর নির্ভরযোগ্য 60/50/40 rule না থাকলে Software অনুমান করে Carton তৈরি করবে না।")
+                st.error(f"Batch Packing List তৈরি হয়নি: {exc}")
+                st.warning("একাধিক Format দিলে প্রতিটি Format-এর Style Number যেন Order PDF-এর Style Number-এর সঙ্গে মেলে।")
