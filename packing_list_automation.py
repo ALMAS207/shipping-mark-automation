@@ -592,7 +592,8 @@ def generate_packing_list_batch(order_uploads, template_uploads):
     template_styles = [(upload, _template_style_number(upload)) for upload in template_uploads]
 
     if len(template_uploads) == 1:
-        template_for_style = None  # One supplied format is reusable for every uploaded order.
+        single_template_style = template_styles[0][1]
+        template_for_style = None
     else:
         template_for_style = defaultdict(list)
         for upload, style in template_styles:
@@ -608,6 +609,18 @@ def generate_packing_list_batch(order_uploads, template_uploads):
     for order_upload, order in parsed_orders:
         if len(template_uploads) == 1:
             selected_template = template_uploads[0]
+            if single_template_style and single_template_style != order["style"].upper():
+                errors.append((
+                    order_upload.name, order["style"],
+                    f"একটি Format-এর Style {single_template_style}, কিন্তু Order-এর Style {order['style']}। একই Style-এর Format দিন।"
+                ))
+                continue
+            if len(parsed_orders) > 1 and not single_template_style:
+                errors.append((
+                    order_upload.name, order["style"],
+                    "একটি Format-এর Style Number শনাক্ত করা যায়নি; একাধিক Order-এর জন্য নিরাপদে মিলানো যাচ্ছে না।"
+                ))
+                continue
         else:
             matches = template_for_style.get(order["style"].upper(), [])
             if len(matches) != 1:
