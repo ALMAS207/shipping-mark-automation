@@ -457,18 +457,18 @@ def _write_sheet(ws, port, order, groups, measurement_lookup):
         key=lambda f: ((f.sz or 0), bool(f.bold), bool(f.italic))
     ) if colour_font_candidates else Font(name="Arial", size=11, bold=True)
 
-    # Match the supplied format: merge Colour vertically only for consecutive
-    # carton rows belonging to the same Colour + Key Code group. A new Key Code
-    # starts a new Colour cell, even when the Colour text remains unchanged.
+    # Match the user's sample: Colour is merged by consecutive Pack No. group,
+    # not by Key Code. Thus different Key Codes inside the same Pack retain one
+    # single Colour cell, while a new Pack starts a fresh Colour cell.
     row = data_start
     while row < data_start + needed:
         end_row = row
         colour = str(ws.cell(row, colour_col).value or "").strip()
-        keycode = str(ws.cell(row, keycode_col).value or "").strip()
+        pack_no = str(ws.cell(row, 3).value or "").strip()
         while end_row + 1 < data_start + needed:
             next_colour = str(ws.cell(end_row + 1, colour_col).value or "").strip()
-            next_keycode = str(ws.cell(end_row + 1, keycode_col).value or "").strip()
-            if next_colour != colour or next_keycode != keycode:
+            next_pack_no = str(ws.cell(end_row + 1, 3).value or "").strip()
+            if next_colour != colour or next_pack_no != pack_no:
                 break
             end_row += 1
         if end_row > row and colour:
