@@ -166,7 +166,13 @@ def parse_order_pdf(upload):
 
 
 def _find_rule_table_columns(ws):
-    """Find Size, Unit Qty and per-carton Blister Qty headers in the same table."""
+    """Find the rule table. This template's confirmed rule columns are J=SIZE, K=UNIT QTY, O=BLISTER PER CTN."""
+    # The user confirmed the actual Packing List Format stores these three values
+    # on the same row in columns J, K and O. Prefer this exact layout over
+    # heuristic header matching (which was selecting unrelated headers).
+    if ws.max_column >= 15:
+        return 10, 11, 15, None
+
     best = None
     scan_rows = min(ws.max_row, 120)
     scan_cols = min(ws.max_column, 80)
