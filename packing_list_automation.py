@@ -166,25 +166,29 @@ def parse_order_pdf(upload):
 
 
 def _find_rule_table_columns(ws):
-    """Find the rule table. This template's confirmed rule columns are J=SIZE, K=UNIT QTY, O=BLISTER PER CTN."""
-    # The user confirmed the actual Packing List Format stores these three values
-    # on the same row in columns J, K and O. Prefer this exact layout over
-    # heuristic header matching (which was selecting unrelated headers).
+    """Find the confirmed two-row rule header: J=SIZE, K=Unit Qty, O=Blister CTN."""
     if ws.max_column >= 15:
-        return 10, 11, 15, None
+        # Two-line header: J=SIZE/SIZE, K=Unit/Qty, O=Blister/CTN.
+        # Return the lower header row so extraction starts below both header rows.
+        candidates = []
+        for row in range(1, min(ws.max_row, 120)):
+            j_parts = _norm(ws.cell(row, 10).value) + _norm(ws.cell(row + 1, 10).value)
+            k_parts = _norm(ws.cell(row, 11).value) + _norm(ws.cell(row + 1, 11).value)
+            o_parts = _norm(ws.cell(row, 15).value) + _norm(ws.cell(row + 1, 15).value)
+            if "SIZE" in j_parts and "UNIT" in k_parts and "QTY" in k_parts and "BLISTER" in o_parts and "CTN" in o_parts:
+                candidates.append(row + 1)
+        if candidates:
+            return 10, 11, 15, candidates[-1]
+        return None, None, None, None
 
     best = None
     scan_rows = min(ws.max_row, 120)
     scan_cols = min(ws.max_column, 80)
-
     def cell_text(row, col):
-        value = ws.cell(row, col).value
-        return _norm(value)
-
+        return _norm(ws.cell(row, col).value)
     for header_row in range(1, scan_rows + 1):
         candidates = {}
         for col in range(1, scan_cols + 1):
-            # Templates use merged and multi-row headers; inspect a small vertical window.
             parts = [cell_text(r, col) for r in range(max(1, header_row - 2), min(scan_rows, header_row + 2) + 1)]
             combined = "".join(parts)
             if "SIZE" in combined and "KEYCODE" not in combined:
@@ -194,18 +198,10 @@ def _find_rule_table_columns(ws):
             if "BLISTER" in combined and ("QTY" in combined or "PERCTN" in combined or "CTN" in combined):
                 candidates["blister"] = col
         if all(k in candidates for k in ("size", "unit", "blister")):
-            score = header_row
-            if best is None or score > best[0]:
-                best = (score, header_row, candidates["size"], candidates["unit"], candidates["blister"])
-
+            best = (header_row, candidates["size"], candidates["unit"], candidates["blister"])
     if best:
-        return best[2], best[3], best[4], best[1]
-
-    # Compatibility fallback for older formats whose headers are detected by the legacy parser.
-    unit_col, blister_col, _ = _find_rule_columns_legacy(ws)
-    size_col = _header_col(ws, "SIZE")
-    return size_col, unit_col, blister_col, None
-
+        return best[1], best[2], best[3], best[0]
+    return None, None, None, None
 
 def _find_rule_columns_legacy(ws):
     """Legacy header detection retained as a fallback."""
@@ -240,28 +236,31 @@ def extract_carton_rules(wb):
 
     for ws in wb.worksheets:
         size_col, unit_col, blister_col, header_row = _find_rule_table_columns(ws)
-        if not size_col or not unit_col or not blister_col:
+        if not size_col or not unit_col or not blister_col or not header_row:
             continue
 
-        # Read rows beneath the matching rule-table header, not an unrelated SIZE label elsewhere.
-        data_start = (header_row + 1) if header_row else 1
+        data_start = header_row + 1
         previous_size = ""
         for row in range(data_start, ws.max_row + 1):
             raw_size = str(ws.cell(row, size_col).value or "").strip().replace('"', "")
             normalized_size = raw_size.upper().replace(" ", "")
             if size_pattern.fullmatch(normalized_size):
                 previous_size = normalized_size
-
             unit = _num(ws.cell(row, unit_col).value)
             blister = _num(ws.cell(row, blister_col).value)
             if previous_size and unit > 0 and blister > 0:
                 key = (previous_size, unit)
-                rules[key] = max(rules.get(key, 0), blister)
+                if key in rules and rules[key] != blister:
+                    raise ValueError(
+                        f"Format-এর নিয়মে দ্বন্দ্ব: Size {previous_size}, Unit Qty {unit}; "
+                        f"Blister CTN-এর মান {rules[key]} এবং {blister}। ভুল Packing List তৈরি বন্ধ করা হয়েছে।"
+                    )
+                rules[key] = blister
 
     if not rules:
         raise ValueError(
-            "Format-এর Size + Unit Qty + Unit blister PER CTN টেবিল শনাক্ত করা যায়নি। "
-            "Format-এর একই টেবিলে Size, Unit Qty এবং Blister/CTN header ও data থাকতে হবে।"
+            "Format-এর দুই সারির Header (J=SIZE, K=Unit Qty, O=Blister CTN) শনাক্ত হয়নি "
+            "অথবা Header-এর নিচে কোনো বৈধ Rule পাওয়া যায়নি।"
         )
     return rules
 
