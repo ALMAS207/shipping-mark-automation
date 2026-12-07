@@ -1,0 +1,423 @@
+import re
+from io import BytesIO
+from copy import copy
+from pathlib import Path
+from collections import defaultdict
+
+import streamlit as st
+import fitz
+from openpyxl import load_workbook, Workbook
+from openpyxl.styles import Font, PatternFill, Alignment
+from openpyxl.utils import get_column_letter
+from openpyxl.utils.cell import range_boundaries
+
+
+PORT_CODES = {"9251": "SYDNEY", "9324": "MELBOURNE", "9402": "BRISBANE", "9601": "PERTH"}
+PORT_ALIASES = {
+    "SYDNEY": ("SYDNEY",), "MELBOURNE": ("MELBOURNE",),
+    "BRISBANE": ("BRISBANE",), "PERTH": ("PERTH",),
+}
+
+
+def _norm(value):
+    return re.sub(r"[^A-Z0-9]", "", str(value or "").upper())
+
+
+def _num(value):
+    if value is None:
+        return 0
+    m = re.search(r"\d+(?:\.\d+)?", str(value).replace(",", ""))
+    return int(float(m.group())) if m else 0
+
+
+def parse_order_pdf(upload):
+    doc = fitz.open(stream=upload.getvalue(), filetype="pdf")
+    text_all = "\n".join(page.get_text("text") for page in doc)
+    doc.close()
+
+    order_numbers = set(re.findall(r"ORDER NUMBER\s*:\s*(\d+)", text_all, re.I))
+    departments = set(re.findall(r"DEPARTMENT\s*:\s*(\d+)", text_all, re.I))
+    if not order_numbers:
+        raise ValueError("PDF থেকে ORDER NUMBER পাওয়া যায়নি।")
+    if len(order_numbers) != 1:
+        raise ValueError("একটি PDF-এ একাধিক Order Number পাওয়া গেছে; আলাদা PDF দিন।")
+    if not departments:
+        raise ValueError("PDF থেকে DEPARTMENT পাওয়া যায়নি।")
+
+    starts = list(re.finditer(r"(?m)^\s*PACK:\s*(\d+)\b([^\n]*)", text_all))
+    if not starts:
+        raise ValueError("PDF-এ PACK / KEYCODE তথ্য পাওয়া যায়নি।")
+
+    packs = []
+    for i, match in enumerate(starts):
+        segment = text_all[match.end():starts[i + 1].start() if i + 1 < len(starts) else len(text_all)]
+        pack_no = int(match.group(1))
+        header = match.group(2).strip()
+        if "CONTINUED" in header.upper() and packs and packs[-1]["pack_no"] == pack_no:
+            packs[-1]["raw"] += "\n" + segment
+            continue
+        packs.append({"pack_no": pack_no, "header": header, "raw": segment})
+
+    records = []
+    for pack in packs:
+        block = pack["header"] + "\n" + pack["raw"]
+        total_match = re.search(r"TOTAL\s*QTY\s*:\s*([\d,]+)", pack["header"], re.I)
+        if not total_match:
+            continue
+        total_qty = _num(total_match.group(1))
+        if total_qty == 0:
+            continue
+        key_match = re.search(r"KEYCODE:\s*(\d+)\s+([A-Z0-9]+)", block, re.I)
+        colour_size = re.search(r"COLOUR:\s*(.*?)\s+SIZE:\s*([A-Z0-9]+)", block, re.I)
+        outer = re.search(r"OUTER PACK:\s*(\d+)\s+UNITS", block, re.I)
+        if not key_match or not colour_size:
+            raise ValueError(f"Pack {pack['pack_no']}: KEYCODE / COLOUR / SIZE শনাক্ত করা যায়নি।")
+        keycode, style = key_match.group(1), key_match.group(2).upper()
+        colour, size = colour_size.group(1).strip(), colour_size.group(2).strip()
+        unit_qty = _num(outer.group(1)) if outer else 0
+        if unit_qty <= 0:
+            raise ValueError(f"Pack {pack['pack_no']}: OUTER PACK UNITS পাওয়া যায়নি।")
+
+        locations = defaultdict(int)
+        for code, qty_text in re.findall(r"\b(\d{4})\s*:\s*([\d,]+)", block):
+            qty = _num(qty_text)
+            if qty:
+                port = PORT_CODES.get(code)
+                if not port:
+                    raise ValueError(f"Pack {pack['pack_no']}: অজানা LOCN code {code}; Port mapping নিশ্চিত নয়।")
+                locations[port] += qty
+        if sum(locations.values()) != total_qty:
+            raise ValueError(
+                f"Pack {pack['pack_no']}: Order Qty {total_qty:,}, কিন্তু Port split {sum(locations.values()):,}। "
+                "ভুল Packing List তৈরি না করে Generation বন্ধ করা হয়েছে।"
+            )
+        records.append({
+            "pack_no": pack["pack_no"], "keycode": keycode, "style": style,
+            "colour": colour, "size": size, "unit_qty": unit_qty,
+            "total_qty": total_qty, "locations": dict(locations),
+        })
+
+    if not records:
+        raise ValueError("PDF-এ শূন্যের বেশি Quantity-সহ কোনো Pack পাওয়া যায়নি।")
+    styles = {r["style"] for r in records}
+    if len(styles) != 1:
+        raise ValueError("একটি Packing List Format-এ একটি Style থাকার কথা; PDF-এ একাধিক Style আছে।")
+    order_total_match = re.search(r"TOTAL QUANTITY ORDERED\s*=\s*([\d,]+)", text_all, re.I)
+    order_total = _num(order_total_match.group(1)) if order_total_match else sum(r["total_qty"] for r in records)
+    parsed_total = sum(r["total_qty"] for r in records)
+    if parsed_total != order_total:
+        raise ValueError(f"PDF Order Total {order_total:,}, কিন্তু Pack Total {parsed_total:,}।")
+    return {
+        "order_no": next(iter(order_numbers)), "department": sorted(departments)[0],
+        "style": next(iter(styles)), "description": "",
+        "records": records, "order_total": order_total,
+    }
+
+
+def _find_rule_columns(ws):
+    unit_col = blister_col = carton_qty_col = None
+    for row in (42, 43):
+        for col in range(1, ws.max_column + 1):
+            value = _norm(ws.cell(row, col).value)
+            if "UNITQTY" in value:
+                unit_col = col
+            if "BLISTER" in value:
+                blister_col = col
+            if "QTYIN" in value:
+                carton_qty_col = col
+    return unit_col, blister_col, carton_qty_col
+
+
+def extract_carton_rules(wb):
+    rules = {}
+    for ws in wb.worksheets:
+        unit_col, blister_col, _ = _find_rule_columns(ws)
+        if not unit_col or not blister_col:
+            continue
+        for row in range(44, ws.max_row + 1):
+            size = str(ws.cell(row, 10).value or "").strip().replace('"', "")
+            unit = _num(ws.cell(row, unit_col).value)
+            blister = _num(ws.cell(row, blister_col).value)
+            if size and unit > 0 and blister > 0:
+                key = (size.upper(), unit)
+                rules[key] = max(rules.get(key, 0), blister)
+    if not rules:
+        raise ValueError("Packing List Format-এর Summary থেকে Size + Unit Qty অনুযায়ী 60/50/40 Carton Rule পাওয়া যায়নি।")
+    return rules
+
+
+def _copy_row_style(ws, source_row, target_row):
+    for col in range(1, ws.max_column + 1):
+        src, dst = ws.cell(source_row, col), ws.cell(target_row, col)
+        if src.has_style:
+            dst._style = copy(src._style)
+        if src.number_format:
+            dst.number_format = src.number_format
+        if src.alignment:
+            dst.alignment = copy(src.alignment)
+        if src.protection:
+            dst.protection = copy(src.protection)
+    if source_row in ws.row_dimensions:
+        ws.row_dimensions[target_row].height = ws.row_dimensions[source_row].height
+
+
+def _header_col(ws, token):
+    for row in (42, 43):
+        for col in range(1, ws.max_column + 1):
+            if token in _norm(ws.cell(row, col).value):
+                return col
+    return None
+
+
+def _port_for_sheet(sheet_name):
+    n = _norm(sheet_name)
+    for port in PORT_ALIASES:
+        if port in n:
+            return port
+    return None
+
+
+def _carton_groups(records, port, rules):
+    groups = []
+    carton_no = 1
+    for rec in records:
+        qty = rec["locations"].get(port, 0)
+        if qty <= 0:
+            continue
+        unit = rec["unit_qty"]
+        rule = rules.get((rec["size"].upper(), unit))
+        if not rule:
+            raise ValueError(
+                f"Style {rec['style']} / Size {rec['size']} / Unit Qty {unit}: "
+                "আপনার দেওয়া Packing List Format-এ নির্ভরযোগ্য 60/50/40 rule পাওয়া যায়নি।"
+            )
+        full_carton_qty = rule * unit
+        full_count, remainder = divmod(qty, full_carton_qty)
+        if full_count:
+            groups.append({
+                **rec, "port": port, "carton_start": carton_no,
+                "carton_end": carton_no + full_count - 1,
+                "blister_qty": rule, "qty_per_carton": full_carton_qty,
+                "carton_count": full_count,
+            })
+            carton_no += full_count
+        if remainder:
+            if remainder % unit:
+                raise ValueError(
+                    f"Pack {rec['pack_no']} / {port}: অবশিষ্ট {remainder} pcs, "
+                    f"কিন্তু Unit Qty {unit} দিয়ে পূর্ণ Blister হয় না।"
+                )
+            loose_blisters = remainder // unit
+            if loose_blisters <= 0 or loose_blisters > rule:
+                raise ValueError(f"Pack {rec['pack_no']} / {port}: Loose Carton হিসাব Format Rule-এর সঙ্গে মেলেনি।")
+            groups.append({
+                **rec, "port": port, "carton_start": carton_no,
+                "carton_end": carton_no, "blister_qty": loose_blisters,
+                "qty_per_carton": remainder, "carton_count": 1,
+            })
+            carton_no += 1
+    return groups
+
+
+def _write_sheet(ws, port, order, groups):
+    total_row = None
+    for row in range(44, ws.max_row + 1):
+        if "TOTAL" in str(ws.cell(row, 1).value or "").upper():
+            total_row = row
+            break
+    if total_row is None:
+        raise ValueError(f"{ws.title}: Summary-এর TOTAL row পাওয়া যায়নি।")
+
+    data_start = 44
+    needed = len(groups)
+    available = total_row - data_start
+    if needed > available:
+        extra = needed - available
+        ws.insert_rows(total_row, extra)
+        for r in range(total_row, total_row + extra):
+            _copy_row_style(ws, data_start, r)
+        total_row += extra
+
+    # Clear previous generated sample rows but retain the template formatting.
+    for row in range(data_start, total_row):
+        for col in range(1, ws.max_column + 1):
+            ws.cell(row, col).value = None
+
+    unit_col, blister_col, carton_qty_col = _find_rule_columns(ws)
+    if not unit_col or not blister_col or not carton_qty_col:
+        raise ValueError(f"{ws.title}: Unit Qty / Blister Qty / Qty in CTN column শনাক্ত করা যায়নি।")
+
+    for i, group in enumerate(groups):
+        row = data_start + i
+        if i >= available:
+            _copy_row_style(ws, data_start, row)
+        ws.cell(row, 1).value = group["carton_start"]
+        ws.cell(row, 2).value = group["carton_end"]
+        ws.cell(row, 3).value = group["pack_no"]
+        ws.cell(row, 7).value = group["colour"]
+        ws.cell(row, 9).value = group["keycode"]
+        ws.cell(row, 10).value = group["size"]
+        ws.cell(row, unit_col).value = group["unit_qty"]
+        ws.cell(row, blister_col).value = group["blister_qty"]
+        ws.cell(row, carton_qty_col).value = group["qty_per_carton"]
+
+        # Sydney's format includes per-row carton and quantity totals.
+        ttl_ctn_col = _header_col(ws, "TTLCTN")
+        ttl_qty_col = _header_col(ws, "TTLQTY")
+        if ttl_ctn_col and ttl_ctn_col not in (unit_col, blister_col, carton_qty_col):
+            ws.cell(row, ttl_ctn_col).value = group["carton_count"]
+        if ttl_qty_col and ttl_qty_col not in (unit_col, blister_col, carton_qty_col):
+            ws.cell(row, ttl_qty_col).value = group["qty_per_carton"] * group["carton_count"]
+
+    port_qty = sum(g["qty_per_carton"] * g["carton_count"] for g in groups)
+    carton_total = sum(g["carton_count"] for g in groups)
+    ws["A37"] = order.get("description") or ws["A37"].value
+    ws["A38"] = f"ORDER NO.{order['order_no']}"
+    ws["A39"] = f"STYLE NO. {order['style']}"
+    ws["A40"] = f"DEPT NO :{order['department']}"
+    ws["G38"] = port_qty
+    ws["I38"] = carton_total
+
+    # Old sample weights must not be carried into a new order.
+    for row in (38,):
+        for col in range(1, ws.max_column + 1):
+            label = _norm(ws.cell(34, col).value)
+            if "GROSSWT" in label or "NETWT" in label:
+                ws.cell(row, col).value = None
+
+    ws.cell(total_row, 1).value = "TOTAL="
+    total_ctn_col = _header_col(ws, "TTLCTN")
+    total_qty_col = _header_col(ws, "TTLQTY")
+    if total_ctn_col:
+        ws.cell(total_row, total_ctn_col).value = carton_total
+    if total_qty_col and total_qty_col != total_ctn_col:
+        ws.cell(total_row, total_qty_col).value = port_qty
+
+    # Preserve the existing print area and expand its bottom only when rows were inserted.
+    if ws.print_area and needed > available:
+        try:
+            min_col, min_row, max_col, max_row = range_boundaries(str(ws.print_area).replace("$", "").split("!")[0])
+            ws.print_area = f"{get_column_letter(min_col)}{min_row}:{get_column_letter(max_col)}{max_row + (needed - available)}"
+        except Exception:
+            pass
+    return port_qty, carton_total
+
+
+def generate_packing_list(order_upload, template_upload):
+    order = parse_order_pdf(order_upload)
+    template_bytes = template_upload.getvalue()
+    wb = load_workbook(BytesIO(template_bytes))
+    rules = extract_carton_rules(wb)
+
+    groups_by_port = {}
+    for port in PORT_ALIASES:
+        groups_by_port[port] = _carton_groups(order["records"], port, rules)
+
+    port_totals = {}
+    for ws in wb.worksheets:
+        port = _port_for_sheet(ws.title)
+        if not port:
+            continue
+        port_totals[port] = _write_sheet(ws, port, order, groups_by_port.get(port, []))
+
+    missing = sorted(set(PORT_ALIASES) - set(port_totals))
+    if missing:
+        raise ValueError("Format Excel-এ এই Port Sheet নেই: " + ", ".join(missing))
+
+    generated_total = sum(qty for qty, _ in port_totals.values())
+    if generated_total != order["order_total"]:
+        raise ValueError(
+            f"QC Failed: Order Total {order['order_total']:,}, Packing List Total {generated_total:,}।"
+        )
+
+    if "QC REPORT" in wb.sheetnames:
+        del wb["QC REPORT"]
+    qc = wb.create_sheet("QC REPORT")
+    qc.append(["PACKING LIST AUTOMATION PRO - QC REPORT", ""])
+    qc.append(["Order Number", order["order_no"]])
+    qc.append(["Style Number", order["style"]])
+    qc.append(["Department", order["department"]])
+    qc.append(["Order Total Qty", order["order_total"]])
+    qc.append(["Generated Total Qty", generated_total])
+    qc.append(["Quantity Check", "PASS" if generated_total == order["order_total"] else "FAIL"])
+    qc.append([])
+    qc.append(["Port", "Order Qty", "Generated Qty", "Cartons", "QC"])
+    for port in PORT_ALIASES:
+        expected = sum(r["locations"].get(port, 0) for r in order["records"])
+        actual, cartons = port_totals[port]
+        qc.append([port, expected, actual, cartons, "PASS" if expected == actual else "FAIL"])
+    qc.append([])
+    qc.append(["Pack No.", "Keycode", "Colour", "Size", "Order Qty", "Port Split Qty"])
+    for rec in order["records"]:
+        qc.append([
+            rec["pack_no"], rec["keycode"], rec["colour"], rec["size"],
+            rec["total_qty"], sum(rec["locations"].values())
+        ])
+    for cell in qc[1]:
+        cell.font = Font(bold=True, color="FFFFFF")
+        cell.fill = PatternFill("solid", fgColor="17365D")
+    for cell in qc[9]:
+        cell.font = Font(bold=True, color="FFFFFF")
+        cell.fill = PatternFill("solid", fgColor="1F4E78")
+    for cell in qc[11]:
+        cell.font = Font(bold=True, color="FFFFFF")
+        cell.fill = PatternFill("solid", fgColor="1F4E78")
+    for col, width in {"A": 28, "B": 20, "C": 20, "D": 16, "E": 14, "F": 18}.items():
+        qc.column_dimensions[col].width = width
+    for row in qc.iter_rows():
+        for cell in row:
+            cell.alignment = Alignment(vertical="center", wrap_text=True)
+    qc.freeze_panes = "A10"
+    qc.sheet_view.showGridLines = False
+
+    output = BytesIO()
+    wb.save(output)
+    output.seek(0)
+    return output.getvalue(), order, port_totals, sum(len(v) for v in groups_by_port.values())
+
+
+def render_packing_list_module():
+    st.markdown('<div id="packing-list-automation" class="sm-section-title">📦 Packing List Automation Pro</div>', unsafe_allow_html=True)
+    st.markdown(
+        "Shipping Mark Automation Pro-এর ভেতরে আলাদা Packing List Module। "
+        "এখানে Order Sheet PDF এবং Master Packing List Format (.xlsx) Upload করুন। "
+        "Shipping Mark-এর আগের Generation Logic এই Module পরিবর্তন করবে না।"
+    )
+    left, right = st.columns(2, gap="large")
+    with left:
+        order_file = st.file_uploader(
+            "📄 Order Sheet Upload (PDF)", type=["pdf"], key="pl_order_pdf",
+            help="Kmart Order Sheet PDF Upload করুন।"
+        )
+    with right:
+        template_file = st.file_uploader(
+            "📊 Packing List Format Upload (Excel)", type=["xlsx", "xlsm"], key="pl_template_xlsx",
+            help="Format-টি Excel থেকে .xlsx হিসেবে Save করে Upload করুন; পুরোনো .xls সরাসরি edit করা যাবে না।"
+        )
+    st.caption("Carton Rule: Format-এর Size + Unit Qty অনুযায়ী 60/50/40 Blister-এর সর্বোচ্চ নিয়ম নেওয়া হবে। বাকি Quantity দিয়ে Loose Carton হিসাব হবে।")
+    if st.button("🚀 Packing List তৈরি করুন", type="primary", use_container_width=True, key="generate_packing_list"):
+        if not order_file or not template_file:
+            st.error("Order Sheet PDF এবং Packing List Format—দুইটি ফাইলই Upload করুন।")
+        else:
+            try:
+                with st.spinner("Order Pack, Port Split, Carton ও Loose Carton হিসাব করা হচ্ছে..."):
+                    output, order, port_totals, row_count = generate_packing_list(order_file, template_file)
+                st.success(
+                    f"সফল! Order {order['order_no']} | Style {order['style']} | "
+                    f"মোট {order['order_total']:,} pcs | {row_count}টি Packing List Summary Row তৈরি হয়েছে।"
+                )
+                cols = st.columns(4)
+                for col, (port, (qty, cartons)) in zip(cols, port_totals.items()):
+                    col.metric(port, f"{qty:,} pcs", f"{cartons} cartons")
+                st.download_button(
+                    "⬇️ Packing List Excel Download",
+                    data=output,
+                    file_name=f"{order['order_no']}_{order['style']}_Packing_List.xlsx",
+                    mime="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+                    use_container_width=True,
+                    key="download_packing_list",
+                )
+                st.info("QC REPORT Sheet-এ Order Total, Port-wise Quantity এবং Carton Check দেখুন।")
+            except Exception as exc:
+                st.error(f"Packing List তৈরি হয়নি: {exc}")
+                st.warning("Format-এ সংশ্লিষ্ট Size + Unit Qty-এর নির্ভরযোগ্য 60/50/40 rule না থাকলে Software অনুমান করে Carton তৈরি করবে না।")
