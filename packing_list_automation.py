@@ -165,8 +165,44 @@ def parse_order_pdf(upload):
     }
 
 
-def _find_rule_columns(ws):
-    """Find Unit Qty, per-carton blister and Qty in CTN using common template header variants."""
+def _find_rule_table_columns(ws):
+    """Find Size, Unit Qty and per-carton Blister Qty headers in the same table."""
+    best = None
+    scan_rows = min(ws.max_row, 120)
+    scan_cols = min(ws.max_column, 80)
+
+    def cell_text(row, col):
+        value = ws.cell(row, col).value
+        return _norm(value)
+
+    for header_row in range(1, scan_rows + 1):
+        candidates = {}
+        for col in range(1, scan_cols + 1):
+            # Templates use merged and multi-row headers; inspect a small vertical window.
+            parts = [cell_text(r, col) for r in range(max(1, header_row - 2), min(scan_rows, header_row + 2) + 1)]
+            combined = "".join(parts)
+            if "SIZE" in combined and "KEYCODE" not in combined:
+                candidates["size"] = col
+            if "UNITQTY" in combined or ("UNIT" in combined and "QTY" in combined):
+                candidates["unit"] = col
+            if "BLISTER" in combined and ("QTY" in combined or "PERCTN" in combined or "CTN" in combined):
+                candidates["blister"] = col
+        if all(k in candidates for k in ("size", "unit", "blister")):
+            score = header_row
+            if best is None or score > best[0]:
+                best = (score, header_row, candidates["size"], candidates["unit"], candidates["blister"])
+
+    if best:
+        return best[2], best[3], best[4], best[1]
+
+    # Compatibility fallback for older formats whose headers are detected by the legacy parser.
+    unit_col, blister_col, _ = _find_rule_columns_legacy(ws)
+    size_col = _header_col(ws, "SIZE")
+    return size_col, unit_col, blister_col, None
+
+
+def _find_rule_columns_legacy(ws):
+    """Legacy header detection retained as a fallback."""
     unit_col = blister_col = carton_qty_col = None
     scan_to = min(ws.max_row, 100)
     for col in range(1, ws.max_column + 1):
@@ -174,46 +210,37 @@ def _find_rule_columns(ws):
             here = _norm(ws.cell(row, col).value)
             below = _norm(ws.cell(row + 1, col).value) if row < ws.max_row else ""
             combined = here + below
-
-            # Do not confuse the per-carton field with the TTL Blister Qty summary.
             if "TTL" not in combined:
-                if (
-                    "UNITQTY" in combined
-                    or ("UNIT" in here and "QTY" in below)
-                ):
+                if "UNITQTY" in combined or ("UNIT" in here and "QTY" in below):
                     unit_col = col
-
-                # User formats use all of these header styles:
-                # "Blister Qty", "Unit blister PER CTN", and split/multi-row variants.
-                if (
-                    "BLISTERQTY" in combined
-                    or "UNITBLISTERPERCTN" in combined
-                    or "BLISTERPERCTN" in combined
-                    or "UNITBLISTER" in combined
-                    or ("BLISTER" in here and ("QTY" in below or "PERCTN" in below))
-                ):
+                if ("BLISTERQTY" in combined or "UNITBLISTERPERCTN" in combined
+                    or "BLISTERPERCTN" in combined or "UNITBLISTER" in combined
+                    or ("BLISTER" in here and ("QTY" in below or "PERCTN" in below))):
                     blister_col = col
-
             if "QTYIN" in combined and "CTN" in combined:
                 carton_qty_col = col
-
     return unit_col, blister_col, carton_qty_col
+
+
+def _find_rule_columns(ws):
+    """Backward-compatible two-column interface."""
+    _, unit_col, blister_col, _ = _find_rule_table_columns(ws)
+    return unit_col, blister_col, None
 
 
 def extract_carton_rules(wb):
     rules = {}
-    size_pattern = re.compile(r"^(?:\d+(?:\.\d+)?|XXS|XS|S|M|L|XL|XXL|\d+XL)$", re.I)
+    size_pattern = re.compile(r"^(?:\\d+(?:\\.\\d+)?|XXS|XS|S|M|L|XL|XXL|\\d+XL)$", re.I)
 
     for ws in wb.worksheets:
-        unit_col, blister_col, _ = _find_rule_columns(ws)
-        size_col = _header_col(ws, "SIZE")
-        if not unit_col or not blister_col or not size_col:
+        size_col, unit_col, blister_col, header_row = _find_rule_table_columns(ws)
+        if not size_col or not unit_col or not blister_col:
             continue
 
-        # Do not assume the carton table always begins on row 44.
-        # Some customer formats insert extra title/measurement rows above Summary.
+        # Read rows beneath the matching rule-table header, not an unrelated SIZE label elsewhere.
+        data_start = (header_row + 1) if header_row else 1
         previous_size = ""
-        for row in range(1, ws.max_row + 1):
+        for row in range(data_start, ws.max_row + 1):
             raw_size = str(ws.cell(row, size_col).value or "").strip().replace('"', "")
             normalized_size = raw_size.upper().replace(" ", "")
             if size_pattern.fullmatch(normalized_size):
@@ -227,11 +254,10 @@ def extract_carton_rules(wb):
 
     if not rules:
         raise ValueError(
-            "Format-এর Summary থেকে Size + Unit Qty + Blister Qty পড়া যায়নি। "
-            "Unit Qty / Blister Qty / Size header এবং ডেটা একই Summary টেবিলে আছে কি না পরীক্ষা করুন।"
+            "Format-এর Size + Unit Qty + Unit blister PER CTN টেবিল শনাক্ত করা যায়নি। "
+            "Format-এর একই টেবিলে Size, Unit Qty এবং Blister/CTN header ও data থাকতে হবে।"
         )
     return rules
-
 
 def _copy_row_style(ws, source_row, target_row):
     for col in range(1, ws.max_column + 1):
