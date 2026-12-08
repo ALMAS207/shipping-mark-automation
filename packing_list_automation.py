@@ -338,6 +338,11 @@ def _header_col(ws, token):
             if token == "TTLCTN" and here == "TTL" and below == "CTN":
                 matches.append((row, col))
             elif token == "TTLQTY" and here == "TTL" and below == "QTY":
+                # Port sheets have two TTL QTY headers: the left one is a
+                # summary field; the rightmost one is the per-carton line total.
+                matches.append((row, col))
+            elif token == "BLISTERQTY" and "BLISTER" in combined and "QTY" in combined and "TTL" not in combined:
+                # Exclude the separate TTL Blister QTY column.
                 matches.append((row, col))
             elif token == "CORTONMAS" and ("CORTONMAS" in combined or "CARTONMAS" in combined):
                 matches.append((row, col))
@@ -349,7 +354,13 @@ def _header_col(ws, token):
                 matches.append((row, col))
             elif token not in ("TTLCTN", "TTLQTY", "CORTONMAS", "KEYCODE", "COLOUR", "SIZE", "TTLBLISTERQTY") and token in combined:
                 matches.append((row, col))
-    return min(matches, key=lambda item: (item[0], item[1]))[1] if matches else None
+    if not matches:
+        return None
+    if token == "TTLQTY":
+        # In MELBOURNE / BRISBANE / PERTH, choose P (per-carton TTL QTY),
+        # not G (the top summary TTL QTY). SYDNEY has only one match (N).
+        return max(matches, key=lambda item: item[1])[1]
+    return min(matches, key=lambda item: (item[0], item[1]))[1]
 
 
 
