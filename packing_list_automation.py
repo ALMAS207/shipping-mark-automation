@@ -294,38 +294,40 @@ def _copy_row_style(ws, source_row, target_row):
 
 
 def _header_col(ws, token):
-    """Resolve output columns from the actual two-level template header row."""
+    """Resolve output columns from the supplied template, including the revised
+    layout where the SIZE sub-label beneath KEY CODE has been removed."""
     scan_to = min(ws.max_row, 90)
 
     if token == "SIZE":
-        # Find the real SIZE header on the SAME row as KEY CODE.
-        # In the Kmart template E42=KEY CODE, E43=SIZE (subheader),
-        # while F42=SIZE is the actual garment-size output column.
-        key_header_rows = []
+        # The real garment SIZE is a separate column to the RIGHT of KEY CODE.
+        # Do not treat a removed/old sub-label under KEY CODE as the SIZE field.
+        for row in range(1, scan_to + 1):
+            key_col = None
+            for col in range(1, ws.max_column + 1):
+                if _norm(ws.cell(row, col).value) == "KEYCODE":
+                    key_col = col
+                    break
+            if key_col is None:
+                continue
+            for col in range(key_col + 1, ws.max_column + 1):
+                if _norm(ws.cell(row, col).value) == "SIZE":
+                    return col
+
+        # Fallback for templates where KEY CODE is split over two header rows
+        # or the header cells are merged.
+        candidates = []
         for row in range(1, scan_to + 1):
             for col in range(1, ws.max_column + 1):
-                here = _norm(ws.cell(row, col).value)
-                if "KEYCODE" in here or (here == "KEY" and _norm(ws.cell(row + 1, col).value) == "CODE"):
-                    key_header_rows.append(row)
-                    break
-        for row in key_header_rows:
-            candidates = [
-                col for col in range(1, ws.max_column + 1)
-                if col != next((c for c in range(1, ws.max_column + 1)
-                                if "KEYCODE" in _norm(ws.cell(row, c).value)
-                                or (_norm(ws.cell(row, c).value) == "KEY"
-                                    and row < ws.max_row
-                                    and _norm(ws.cell(row + 1, c).value) == "CODE")), 0)
-                and _norm(ws.cell(row, col).value) == "SIZE"
-            ]
-            if candidates:
-                return candidates[0]
-        # Fallback: exact SIZE label, preferring earliest header row.
-        fallback = [(row, col) for row in range(1, scan_to + 1)
-                    for col in range(1, ws.max_column + 1)
-                    if _norm(ws.cell(row, col).value) == "SIZE"]
-        if fallback:
-            return min(fallback)[1]
+                if _norm(ws.cell(row, col).value) != "SIZE":
+                    continue
+                key_nearby = any(
+                    "KEYCODE" in _norm(ws.cell(row, c).value)
+                    for c in range(1, col)
+                )
+                candidates.append((0 if key_nearby else 1, row, col))
+        if candidates:
+            return min(candidates)[2]
+        return None
 
     matches = []
     for col in range(1, ws.max_column + 1):
@@ -339,7 +341,7 @@ def _header_col(ws, token):
                 matches.append((row, col))
             elif token == "CORTONMAS" and ("CORTONMAS" in combined or "CARTONMAS" in combined):
                 matches.append((row, col))
-            elif token == "KEYCODE" and ("KEYCODE" in here or ("KEY" in here and "CODE" in below)):
+            elif token == "KEYCODE" and (here == "KEYCODE" or ("KEY" in here and "CODE" in below)):
                 matches.append((row, col))
             elif token == "COLOUR" and "COLOUR" in combined:
                 matches.append((row, col))
