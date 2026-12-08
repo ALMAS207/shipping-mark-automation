@@ -204,7 +204,8 @@ def _find_rule_table_columns(ws):
 
         unit_col = candidates["unit"][0]
         blister_col = candidates["blister"][0]
-        best = (size_col, unit_col, blister_col, header_row)
+        if best is None:
+            best = (size_col, unit_col, blister_col, header_row)
 
     return best if best else (None, None, None, None)
 
