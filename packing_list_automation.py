@@ -423,20 +423,20 @@ def _carton_groups(records, port, rules):
 
 
 def _set_cell_value(ws, row, col, value, data_start=44):
-    """Write into a cell; safely unmerge template body ranges that contain the target."""
+    """Write safely: use the anchor for header merges; unmerge only body merges."""
     cell = ws.cell(row, col)
     if isinstance(cell, MergedCell):
         for merged_range in list(ws.merged_cells.ranges):
             if (merged_range.min_row <= row <= merged_range.max_row
                     and merged_range.min_col <= col <= merged_range.max_col):
                 if merged_range.min_row < data_start:
-                    raise ValueError(
-                        f"{ws.title}: Row {row}, Column {col} একটি Header/Body-crossing merged cell; "
-                        "Format-এর merge layout না বদলে এখানে লেখা সম্ভব নয়।"
-                    )
-                ws.unmerge_cells(str(merged_range))
+                    # Header/summary merged cells keep their original merge and
+                    # receive values only through the top-left anchor cell.
+                    cell = ws.cell(merged_range.min_row, merged_range.min_col)
+                else:
+                    ws.unmerge_cells(str(merged_range))
+                    cell = ws.cell(row, col)
                 break
-        cell = ws.cell(row, col)
     cell.value = value
 
 
@@ -598,12 +598,12 @@ def _write_sheet(ws, port, order, groups, measurement_lookup):
 
     port_qty = sum(g["qty_per_carton"] * g["carton_count"] for g in groups)
     carton_total = sum(g["carton_count"] for g in groups)
-    ws["A37"] = order.get("description") or ws["A37"].value
-    ws["A38"] = f"ORDER NO.{order['order_no']}"
-    ws["A39"] = f"STYLE NO. {order['style']}"
-    ws["A40"] = f"DEPT NO :{order['department']}"
-    ws["G38"] = port_qty
-    ws["I38"] = carton_total
+    _set_cell_value(ws, 37, 1, order.get("description") or ws["A37"].value, data_start)
+    _set_cell_value(ws, 38, 1, f"ORDER NO.{order['order_no']}", data_start)
+    _set_cell_value(ws, 39, 1, f"STYLE NO. {order['style']}", data_start)
+    _set_cell_value(ws, 40, 1, f"DEPT NO :{order['department']}", data_start)
+    _set_cell_value(ws, 38, 7, port_qty, data_start)
+    _set_cell_value(ws, 38, 9, carton_total, data_start)
 
     # Keep template gross/net weight formulas and update their total-row references.
     gross_col, net_col = _top_weight_columns(ws)
@@ -616,7 +616,7 @@ def _write_sheet(ws, port, order, groups, measurement_lookup):
             if isinstance(old_formula, str) and old_formula.startswith("="):
                 multiplier = re.search(r"\*\s*([0-9]+(?:\.[0-9]+)?)", old_formula)
                 if multiplier:
-                    ws.cell(38, weight_col).value = f"=+{get_column_letter(total_ctn_col)}{total_row}*{multiplier.group(1)}"
+                    _set_cell_value(ws, 38, weight_col, f"=+{get_column_letter(total_ctn_col)}{total_row}*{multiplier.group(1)}", data_start)
 
     _set_cell_value(ws, total_row, 1, "TOTAL=", data_start)
     total_ctn_col = _header_col(ws, "TTLCTN")
