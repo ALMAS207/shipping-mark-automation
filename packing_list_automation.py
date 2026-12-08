@@ -422,6 +422,24 @@ def _carton_groups(records, port, rules):
     return groups
 
 
+def _set_cell_value(ws, row, col, value, data_start=44):
+    """Write into a cell; safely unmerge template body ranges that contain the target."""
+    cell = ws.cell(row, col)
+    if isinstance(cell, MergedCell):
+        for merged_range in list(ws.merged_cells.ranges):
+            if (merged_range.min_row <= row <= merged_range.max_row
+                    and merged_range.min_col <= col <= merged_range.max_col):
+                if merged_range.min_row < data_start:
+                    raise ValueError(
+                        f"{ws.title}: Row {row}, Column {col} একটি Header/Body-crossing merged cell; "
+                        "Format-এর merge layout না বদলে এখানে লেখা সম্ভব নয়।"
+                    )
+                ws.unmerge_cells(str(merged_range))
+                break
+        cell = ws.cell(row, col)
+    cell.value = value
+
+
 def _write_sheet(ws, port, order, groups, measurement_lookup):
     total_row = None
     for row in range(44, ws.max_row + 1):
@@ -481,43 +499,43 @@ def _write_sheet(ws, port, order, groups, measurement_lookup):
     previous_key_size = None
     for i, group in enumerate(groups):
         row = data_start + i
-        ws.cell(row, 1).value = group["carton_start"]
-        ws.cell(row, 2).value = group["carton_end"]
-        ws.cell(row, 3).value = group["pack_no"]
+        _set_cell_value(ws, row, 1, group["carton_start"])
+        _set_cell_value(ws, row, 2, group["carton_end"])
+        _set_cell_value(ws, row, 3, group["pack_no"])
         if colour_col:
-            ws.cell(row, colour_col).value = group["colour"]
+            _set_cell_value(ws, row, colour_col, group["colour"])
 
         current_key_size = (str(group["keycode"]).strip(), str(group["size"]).strip())
         if current_key_size == previous_key_size:
             # Template convention: repeated Key Code + Size are shown as ditto marks.
             if keycode_col:
-                ws.cell(row, keycode_col).value = '"'
+                _set_cell_value(ws, row, keycode_col, '"')
             if size_col:
-                ws.cell(row, size_col).value = '"'
+                _set_cell_value(ws, row, size_col, '"')
         else:
             if keycode_col:
-                ws.cell(row, keycode_col).value = group["keycode"]
+                _set_cell_value(ws, row, keycode_col, group["keycode"])
             if size_col:
-                ws.cell(row, size_col).value = group["size"]
+                _set_cell_value(ws, row, size_col, group["size"])
         previous_key_size = current_key_size
 
         if unit_col:
-            ws.cell(row, unit_col).value = group["unit_qty"]
+            _set_cell_value(ws, row, unit_col, group["unit_qty"])
         if blister_col:
-            ws.cell(row, blister_col).value = group["blister_qty"]
+            _set_cell_value(ws, row, blister_col, group["blister_qty"])
         if carton_qty_col:
-            ws.cell(row, carton_qty_col).value = group["qty_per_carton"]
+            _set_cell_value(ws, row, carton_qty_col, group["qty_per_carton"])
 
         ttl_ctn_col = _header_col(ws, "TTLCTN")
         ttl_qty_col = _header_col(ws, "TTLQTY")
         if ttl_ctn_col and ttl_ctn_col not in (unit_col, blister_col, carton_qty_col):
-            ws.cell(row, ttl_ctn_col).value = group["carton_count"]
+            _set_cell_value(ws, row, ttl_ctn_col, group["carton_count"])
         if ttl_qty_col and ttl_qty_col not in (unit_col, blister_col, carton_qty_col):
-            ws.cell(row, ttl_qty_col).value = group["qty_per_carton"] * group["carton_count"]
+            _set_cell_value(ws, row, ttl_qty_col, group["qty_per_carton"] * group["carton_count"])
 
         ttl_blister_col = _header_col(ws, "TTLBLISTERQTY")
         if ttl_blister_col and ttl_blister_col not in (unit_col, blister_col, carton_qty_col, ttl_ctn_col, ttl_qty_col):
-            ws.cell(row, ttl_blister_col).value = group["blister_qty"] * group["carton_count"]
+            _set_cell_value(ws, row, ttl_blister_col, group["blister_qty"] * group["carton_count"])
 
         carton_measure_col = _header_col(ws, "CORTONMAS")
         if carton_measure_col:
@@ -525,7 +543,7 @@ def _write_sheet(ws, port, order, groups, measurement_lookup):
             key = (group["size"].upper(), group["unit_qty"], group["blister_qty"])
             fallback_key = (group["size"].upper(), group["unit_qty"])
             measurement = exact_map.get(key) or size_map.get(fallback_key)
-            ws.cell(row, carton_measure_col).value = measurement
+            _set_cell_value(ws, row, carton_measure_col, measurement)
 
     # Remove unused blank template rows so the summary has no empty carton lines.
     surplus = max(0, (total_row - data_start) - needed)
@@ -600,19 +618,19 @@ def _write_sheet(ws, port, order, groups, measurement_lookup):
                 if multiplier:
                     ws.cell(38, weight_col).value = f"=+{get_column_letter(total_ctn_col)}{total_row}*{multiplier.group(1)}"
 
-    ws.cell(total_row, 1).value = "TOTAL="
+    _set_cell_value(ws, total_row, 1, "TOTAL=", data_start)
     total_ctn_col = _header_col(ws, "TTLCTN")
     total_qty_col = _header_col(ws, "TTLQTY")
     if total_ctn_col:
-        ws.cell(total_row, total_ctn_col).value = carton_total
+        _set_cell_value(ws, total_row, total_ctn_col, carton_total, data_start)
     if total_qty_col and total_qty_col != total_ctn_col:
-        ws.cell(total_row, total_qty_col).value = port_qty
+        _set_cell_value(ws, total_row, total_qty_col, port_qty, data_start)
     ttl_blister_col = _header_col(ws, "TTLBLISTERQTY")
     if ttl_blister_col:
-        ws.cell(total_row, ttl_blister_col).value = sum(g["blister_qty"] * g["carton_count"] for g in groups)
+        _set_cell_value(ws, total_row, ttl_blister_col, sum(g["blister_qty"] * g["carton_count"] for g in groups), data_start)
     carton_measure_col = _header_col(ws, "CORTONMAS")
     if carton_measure_col:
-        ws.cell(total_row, carton_measure_col).value = None
+        _set_cell_value(ws, total_row, carton_measure_col, None, data_start)
 
     row_delta = needed - available
     if ws.print_area and row_delta:
