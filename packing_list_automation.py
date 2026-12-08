@@ -229,8 +229,9 @@ def _find_rule_columns_legacy(ws):
 
 
 def _find_rule_columns(ws):
-    """Return the actual Unit Qty, Blister Qty and Qty-in-CTN columns for this port."""
-    _, unit_col, blister_col, _ = _find_rule_table_columns(ws)
+    """Return output columns from the visible two-level template headers."""
+    unit_col = _header_col(ws, "UNITQTY")
+    blister_col = _header_col(ws, "BLISTERQTY")
     qty_in_ctn_col = None
     for col in range(1, ws.max_column + 1):
         for row in range(1, min(ws.max_row, 65)):
@@ -311,7 +312,10 @@ def _header_col(ws, token):
                 matches.append((row, col))
             elif token == "COLOUR" and "COLOUR" in combined:
                 matches.append((row, col))
-            elif token == "SIZE" and "SIZE" in combined and "KEYCODE" not in combined:
+            elif token == "SIZE" and "SIZE" in here and "KEYCODE" not in here:
+                # Prefer the standalone SIZE header (e.g. column F). Do not
+                # mistake the second-level "SIZE" under KEY CODE (column E)
+                # for the actual garment-size output column.
                 matches.append((row, col))
             elif token == "TTLBLISTERQTY" and "TTLBLISTERQTY" in combined:
                 matches.append((row, col))
