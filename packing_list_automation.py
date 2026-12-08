@@ -165,51 +165,49 @@ def parse_order_pdf(upload):
     }
 
 
-def _find_rule_table_columns(ws):
-    """Find carton rules in the confirmed template layout: J=SIZE, K=Unit Qty, O=Blister/CTN; data starts at row 42."""
-    if ws.max_column >= 15:
-        # The supplied format uses a two-row/merged header around rows 40-41.
-        # Header text may be split across merged cells, so validate the actual
-        # J/K/O rule data from row 42 instead of relying on exact header strings.
-        size_pattern = re.compile(r"^(?:\\d+(?:\\.\\d+)?|XXS|XS|S|M|L|XL|XXL|\\d+XL)$", re.I)
-        previous_size = ""
-        valid_rows = 0
-        for row in range(42, ws.max_row + 1):
-            if "TOTAL" in str(ws.cell(row, 1).value or "").upper():
-                break
-            raw_size = str(ws.cell(row, 10).value or "").strip().replace('"', "")
-            normalized_size = raw_size.upper().replace(" ", "")
-            if size_pattern.fullmatch(normalized_size):
-                previous_size = normalized_size
-            unit = _num(ws.cell(row, 11).value)
-            blister = _num(ws.cell(row, 15).value)
-            if previous_size and unit > 0 and blister > 0:
-                valid_rows += 1
-        if valid_rows:
-            return 10, 11, 15, 41
-        return None, None, None, None
 
+def _find_rule_table_columns(ws):
+    """Detect SIZE, Unit Qty and Blister Qty from each port sheet's own two-row header."""
+    size_pattern = re.compile(r"^(?:\\d+(?:\\.\\d+)?|XXS|XS|S|M|L|XL|XXL|\\d+XL)$", re.I)
     best = None
-    scan_rows = min(ws.max_row, 120)
-    scan_cols = min(ws.max_column, 80)
-    def cell_text(row, col):
-        return _norm(ws.cell(row, col).value)
-    for header_row in range(1, scan_rows + 1):
-        candidates = {}
+    scan_rows = min(ws.max_row, 65)
+    scan_cols = min(ws.max_column, 40)
+
+    for header_row in range(1, scan_rows):
+        candidates = {"size": [], "unit": [], "blister": []}
         for col in range(1, scan_cols + 1):
-            parts = [cell_text(r, col) for r in range(max(1, header_row - 2), min(scan_rows, header_row + 2) + 1)]
+            parts = [_norm(ws.cell(r, col).value) for r in range(max(1, header_row - 1), min(scan_rows, header_row + 2) + 1)]
             combined = "".join(parts)
             if "SIZE" in combined and "KEYCODE" not in combined:
-                candidates["size"] = col
-            if "UNITQTY" in combined or ("UNIT" in combined and "QTY" in combined):
-                candidates["unit"] = col
-            if "BLISTER" in combined and ("QTY" in combined or "PERCTN" in combined or "CTN" in combined):
-                candidates["blister"] = col
-        if all(k in candidates for k in ("size", "unit", "blister")):
-            best = (header_row, candidates["size"], candidates["unit"], candidates["blister"])
-    if best:
-        return best[1], best[2], best[3], best[0]
-    return None, None, None, None
+                candidates["size"].append(col)
+            if "UNIT" in combined and "QTY" in combined and "TTL" not in combined:
+                candidates["unit"].append(col)
+            if "BLISTER" in combined and "QTY" in combined and "TTL" not in combined:
+                candidates["blister"].append(col)
+
+        if not all(candidates.values()):
+            continue
+
+        # Choose the SIZE column whose body actually contains size labels,
+        # not the adjacent KEY CODE column whose second header row also says SIZE.
+        size_scores = {}
+        for col in candidates["size"]:
+            score = 0
+            for row in range(header_row + 2, min(ws.max_row, header_row + 25) + 1):
+                value = str(ws.cell(row, col).value or "").strip().replace('"', "").upper().replace(" ", "")
+                if size_pattern.fullmatch(value):
+                    score += 1
+            size_scores[col] = score
+        size_col = max(size_scores, key=size_scores.get)
+        if size_scores[size_col] == 0:
+            continue
+
+        unit_col = candidates["unit"][0]
+        blister_col = candidates["blister"][0]
+        best = (size_col, unit_col, blister_col, header_row)
+
+    return best if best else (None, None, None, None)
+
 
 def _find_rule_columns_legacy(ws):
     """Legacy header detection retained as a fallback."""
@@ -232,24 +230,36 @@ def _find_rule_columns_legacy(ws):
     return unit_col, blister_col, carton_qty_col
 
 
+
 def _find_rule_columns(ws):
-    """Backward-compatible two-column interface."""
+    """Return the actual Unit Qty, Blister Qty and Qty-in-CTN columns for this port."""
     _, unit_col, blister_col, _ = _find_rule_table_columns(ws)
-    return unit_col, blister_col, None
+    qty_in_ctn_col = None
+    for col in range(1, ws.max_column + 1):
+        for row in range(1, min(ws.max_row, 65)):
+            here = _norm(ws.cell(row, col).value)
+            below = _norm(ws.cell(row + 1, col).value)
+            combined = here + below
+            if "QTYIN" in combined and "CTN" in combined and "TTL" not in combined:
+                qty_in_ctn_col = col
+    return unit_col, blister_col, qty_in_ctn_col
+
 
 
 def extract_carton_rules(wb):
+    """Derive maximum full-carton blister capacity per SIZE + Unit Qty across all port sheets."""
     rules = {}
-    size_pattern = re.compile(r"^(?:\d+(?:\.\d+)?|XXS|XS|S|M|L|XL|XXL|\d+XL)$", re.I)
+    size_pattern = re.compile(r"^(?:\\d+(?:\\.\\d+)?|XXS|XS|S|M|L|XL|XXL|\\d+XL)$", re.I)
 
     for ws in wb.worksheets:
         size_col, unit_col, blister_col, header_row = _find_rule_table_columns(ws)
         if not size_col or not unit_col or not blister_col or not header_row:
             continue
 
-        data_start = header_row + 1
         previous_size = ""
-        for row in range(data_start, ws.max_row + 1):
+        for row in range(header_row + 2, ws.max_row + 1):
+            if "TOTAL" in str(ws.cell(row, 1).value or "").upper():
+                break
             raw_size = str(ws.cell(row, size_col).value or "").strip().replace('"', "")
             normalized_size = raw_size.upper().replace(" ", "")
             if size_pattern.fullmatch(normalized_size):
@@ -258,19 +268,15 @@ def extract_carton_rules(wb):
             blister = _num(ws.cell(row, blister_col).value)
             if previous_size and unit > 0 and blister > 0:
                 key = (previous_size, unit)
-                if key in rules and rules[key] != blister:
-                    raise ValueError(
-                        f"Format-এর নিয়মে দ্বন্দ্ব: Size {previous_size}, Unit Qty {unit}; "
-                        f"Blister CTN-এর মান {rules[key]} এবং {blister}। ভুল Packing List তৈরি বন্ধ করা হয়েছে।"
-                    )
-                rules[key] = blister
+                rules[key] = max(rules.get(key, 0), blister)
 
     if not rules:
         raise ValueError(
-            "Format-এর দুই সারির Header (J=SIZE, K=Unit Qty, O=Blister CTN) শনাক্ত হয়নি "
-            "অথবা Header-এর নিচে কোনো বৈধ Rule পাওয়া যায়নি।"
+            "Format-এর Port Sheet-এ SIZE, Unit Qty ও Blister Qty-এর দুই সারির Header "
+            "অথবা Header-এর নিচে বৈধ carton rule পাওয়া যায়নি।"
         )
     return rules
+
 
 def _copy_row_style(ws, source_row, target_row):
     for col in range(1, ws.max_column + 1):
@@ -317,23 +323,24 @@ def _header_col(ws, token):
     return max(matches)[1] if matches else None
 
 
+
 def _build_carton_measure_lookup(wb):
-    """Read carton measurement values already present in the user's own format."""
+    """Read carton measurements from the matching SIZE + Unit Qty + Blister Qty rows."""
     exact = defaultdict(list)
     by_size_unit = defaultdict(list)
     for ws in wb.worksheets:
-        unit_col, blister_col, _ = _find_rule_columns(ws)
+        size_col, unit_col, blister_col, header_row = _find_rule_table_columns(ws)
         dim_col = _header_col(ws, "CORTONMAS")
-        if not unit_col or not blister_col or not dim_col:
+        if not size_col or not unit_col or not blister_col or not dim_col:
             continue
         previous_size = ""
-        for row in range(44, ws.max_row + 1):
+        for row in range(header_row + 2, ws.max_row + 1):
             if "TOTAL" in str(ws.cell(row, 1).value or "").upper():
                 break
-            raw_size = str(ws.cell(row, 10).value or "").strip().replace('"', "")
+            raw_size = str(ws.cell(row, size_col).value or "").strip().replace('"', "")
             if raw_size and raw_size != '"':
                 previous_size = raw_size
-            size = previous_size.upper()
+            size = previous_size.upper().replace(" ", "")
             unit = _num(ws.cell(row, unit_col).value)
             blister = _num(ws.cell(row, blister_col).value)
             measurement = ws.cell(row, dim_col).value
@@ -353,9 +360,10 @@ def _build_carton_measure_lookup(wb):
         winners = [value for value, count in counts.items() if count == highest]
         return winners[0] if len(winners) == 1 else None
 
-    exact_result = {key: majority(values) for key, values in exact.items()}
-    size_result = {key: majority(values) for key, values in by_size_unit.items()}
-    return exact_result, size_result
+    return (
+        {key: majority(values) for key, values in exact.items()},
+        {key: majority(values) for key, values in by_size_unit.items()},
+    )
 
 
 def _top_weight_columns(ws):
