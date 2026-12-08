@@ -295,6 +295,19 @@ def _copy_row_style(ws, source_row, target_row):
 
 def _header_col(ws, token):
     """Resolve output columns from headers even when the template shifts header rows."""
+    # The supplied Kmart template has KEY CODE on E42, SIZE below it on E43,
+    # and the real garment SIZE header separately in F42. Never treat E43 as
+    # the output SIZE column.
+    if token == "SIZE":
+        standalone = []
+        for col in range(1, ws.max_column + 1):
+            for row in range(1, min(ws.max_row, 90) + 1):
+                here = _norm(ws.cell(row, col).value)
+                above = _norm(ws.cell(row - 1, col).value) if row > 1 else ""
+                if here == "SIZE" and "KEYCODE" not in above and "KEY" not in above:
+                    standalone.append((row, col))
+        if standalone:
+            return max(standalone, key=lambda item: (item[0], item[1]))[1]
     matches = []
     scan_to = min(ws.max_row, 90)
     for col in range(1, ws.max_column + 1):
