@@ -167,29 +167,27 @@ def parse_order_pdf(upload):
 
 
 def _find_rule_table_columns(ws):
-    """Detect SIZE, Unit Qty and Blister Qty from each port sheet's own two-row header."""
+    """Detect SIZE, Unit Qty and Blister Qty from each port sheet's two-row header."""
     size_pattern = re.compile(r"^(?:\\d+(?:\\.\\d+)?|XXS|XS|S|M|L|XL|XXL|\\d+XL)$", re.I)
-    best = None
     scan_rows = min(ws.max_row, 65)
     scan_cols = min(ws.max_column, 40)
 
     for header_row in range(1, scan_rows):
         candidates = {"size": [], "unit": [], "blister": []}
         for col in range(1, scan_cols + 1):
-            parts = [_norm(ws.cell(r, col).value) for r in range(max(1, header_row - 1), min(scan_rows, header_row + 2) + 1)]
-            combined = "".join(parts)
-            if "SIZE" in combined and "KEYCODE" not in combined:
+            here = _norm(ws.cell(header_row, col).value)
+            below = _norm(ws.cell(header_row + 1, col).value)
+            if "SIZE" in here and "KEYCODE" not in here:
                 candidates["size"].append(col)
-            if "UNIT" in combined and "QTY" in combined and "TTL" not in combined:
+            if "UNIT" in here and ("QTY" in here or "QTY" in below) and "TTL" not in here:
                 candidates["unit"].append(col)
-            if "BLISTER" in combined and "QTY" in combined and "TTL" not in combined:
+            if "BLISTER" in here and ("QTY" in here or "QTY" in below) and "TTL" not in here:
                 candidates["blister"].append(col)
 
         if not all(candidates.values()):
             continue
 
-        # Choose the SIZE column whose body actually contains size labels,
-        # not the adjacent KEY CODE column whose second header row also says SIZE.
+        # Distinguish the real SIZE column from the KEY CODE column's sub-header.
         size_scores = {}
         for col in candidates["size"]:
             score = 0
@@ -202,12 +200,9 @@ def _find_rule_table_columns(ws):
         if size_scores[size_col] == 0:
             continue
 
-        unit_col = candidates["unit"][0]
-        blister_col = candidates["blister"][0]
-        if best is None:
-            best = (size_col, unit_col, blister_col, header_row)
+        return size_col, candidates["unit"][0], candidates["blister"][0], header_row
 
-    return best if best else (None, None, None, None)
+    return None, None, None, None
 
 
 def _find_rule_columns_legacy(ws):
