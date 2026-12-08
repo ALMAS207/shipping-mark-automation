@@ -4,6 +4,7 @@ import shutil
 import subprocess
 import tempfile
 import zipfile
+import traceback
 from io import BytesIO
 from copy import copy
 from pathlib import Path
@@ -437,6 +438,11 @@ def _set_cell_value(ws, row, col, value, data_start=44):
                     ws.unmerge_cells(str(merged_range))
                     cell = ws.cell(row, col)
                 break
+    if isinstance(cell, MergedCell):
+        raise ValueError(
+            f"{ws.title}: merged cell write blocked at {cell.coordinate}; "
+            f"value={value!r}; merge ranges={','.join(str(r) for r in ws.merged_cells.ranges if r.min_row <= row <= r.max_row and r.min_col <= col <= r.max_col)}"
+        )
     cell.value = value
 
 
@@ -808,7 +814,7 @@ def generate_packing_list_batch(order_uploads, template_uploads, progress_callba
             filename = f"{generated_order['order_no']}_{generated_order['style']}_Packing_List.{extension}"
             results.append({"filename": filename, "data": output, "order": generated_order, "port_totals": port_totals, "row_count": row_count})
         except Exception as exc:
-            errors.append((order_upload.name, order["style"], str(exc)))
+            errors.append((order_upload.name, order["style"], f"{exc}\n{traceback.format_exc()}"))
 
     if not results and errors:
         detail = "\n".join(f"{name} ({style}): {reason}" for name, style, reason in errors)
