@@ -294,22 +294,40 @@ def _copy_row_style(ws, source_row, target_row):
 
 
 def _header_col(ws, token):
-    """Resolve output columns from headers even when the template shifts header rows."""
-    # The supplied Kmart template has KEY CODE on E42, SIZE below it on E43,
-    # and the real garment SIZE header separately in F42. Never treat E43 as
-    # the output SIZE column.
-    if token == "SIZE":
-        standalone = []
-        for col in range(1, ws.max_column + 1):
-            for row in range(1, min(ws.max_row, 90) + 1):
-                here = _norm(ws.cell(row, col).value)
-                above = _norm(ws.cell(row - 1, col).value) if row > 1 else ""
-                if here == "SIZE" and "KEYCODE" not in above and "KEY" not in above:
-                    standalone.append((row, col))
-        if standalone:
-            return max(standalone, key=lambda item: (item[0], item[1]))[1]
-    matches = []
+    """Resolve output columns from the actual two-level template header row."""
     scan_to = min(ws.max_row, 90)
+
+    if token == "SIZE":
+        # Find the real SIZE header on the SAME row as KEY CODE.
+        # In the Kmart template E42=KEY CODE, E43=SIZE (subheader),
+        # while F42=SIZE is the actual garment-size output column.
+        key_header_rows = []
+        for row in range(1, scan_to + 1):
+            for col in range(1, ws.max_column + 1):
+                here = _norm(ws.cell(row, col).value)
+                if "KEYCODE" in here or (here == "KEY" and _norm(ws.cell(row + 1, col).value) == "CODE"):
+                    key_header_rows.append(row)
+                    break
+        for row in key_header_rows:
+            candidates = [
+                col for col in range(1, ws.max_column + 1)
+                if col != next((c for c in range(1, ws.max_column + 1)
+                                if "KEYCODE" in _norm(ws.cell(row, c).value)
+                                or (_norm(ws.cell(row, c).value) == "KEY"
+                                    and row < ws.max_row
+                                    and _norm(ws.cell(row + 1, c).value) == "CODE")), 0)
+                and _norm(ws.cell(row, col).value) == "SIZE"
+            ]
+            if candidates:
+                return candidates[0]
+        # Fallback: exact SIZE label, preferring earliest header row.
+        fallback = [(row, col) for row in range(1, scan_to + 1)
+                    for col in range(1, ws.max_column + 1)
+                    if _norm(ws.cell(row, col).value) == "SIZE"]
+        if fallback:
+            return min(fallback)[1]
+
+    matches = []
     for col in range(1, ws.max_column + 1):
         for row in range(1, scan_to + 1):
             here = _norm(ws.cell(row, col).value)
@@ -321,20 +339,15 @@ def _header_col(ws, token):
                 matches.append((row, col))
             elif token == "CORTONMAS" and ("CORTONMAS" in combined or "CARTONMAS" in combined):
                 matches.append((row, col))
-            elif token == "KEYCODE" and ("KEYCODE" in combined or ("KEY" in here and "CODE" in below)):
+            elif token == "KEYCODE" and ("KEYCODE" in here or ("KEY" in here and "CODE" in below)):
                 matches.append((row, col))
             elif token == "COLOUR" and "COLOUR" in combined:
-                matches.append((row, col))
-            elif token == "SIZE" and "SIZE" in here and "KEYCODE" not in here:
-                # Prefer the standalone SIZE header (e.g. column F). Do not
-                # mistake the second-level "SIZE" under KEY CODE (column E)
-                # for the actual garment-size output column.
                 matches.append((row, col))
             elif token == "TTLBLISTERQTY" and "TTLBLISTERQTY" in combined:
                 matches.append((row, col))
             elif token not in ("TTLCTN", "TTLQTY", "CORTONMAS", "KEYCODE", "COLOUR", "SIZE", "TTLBLISTERQTY") and token in combined:
                 matches.append((row, col))
-    return max(matches)[1] if matches else None
+    return min(matches, key=lambda item: (item[0], item[1]))[1] if matches else None
 
 
 
@@ -514,10 +527,17 @@ def _write_sheet(ws, port, order, groups, measurement_lookup):
     # leave that field blank and continue generating the Packing List.
     unit_col, blister_col, carton_qty_col = _find_rule_columns(ws)
 
-    # Resolve optional fields from the uploaded template headers.
+    # Required fields must map correctly; never silently produce a malformed list.
     colour_col = _header_col(ws, "COLOUR")
     keycode_col = _header_col(ws, "KEYCODE")
     size_col = _header_col(ws, "SIZE")
+    if not all((colour_col, keycode_col, size_col, unit_col, blister_col, carton_qty_col)):
+        raise ValueError(
+            f"{ws.title}: Required output columns not detected "
+            f"(Colour={colour_col}, KeyCode={keycode_col}, Size={size_col}, "
+            f"UnitQty={unit_col}, BlisterQty={blister_col}, QtyInCTN={carton_qty_col}). "
+            "ভুল Packing List তৈরি বন্ধ করা হয়েছে।"
+        )
 
     previous_key_size = None
     for i, group in enumerate(groups):
