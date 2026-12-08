@@ -168,7 +168,7 @@ def parse_order_pdf(upload):
 
 def _find_rule_table_columns(ws):
     """Detect SIZE, Unit Qty and Blister Qty from each port sheet's two-row header."""
-    size_pattern = re.compile(r"^(?:\\d+(?:\\.\\d+)?|XXS|XS|S|M|L|XL|XXL|\\d+XL)$", re.I)
+    size_pattern = re.compile(r"^(?:\d+(?:\.\d+)?|XXS|XS|S|M|L|XL|XXL|\d+XL)$", re.I)
     scan_rows = min(ws.max_row, 65)
     scan_cols = min(ws.max_column, 40)
 
@@ -245,7 +245,7 @@ def _find_rule_columns(ws):
 def extract_carton_rules(wb):
     """Derive maximum full-carton blister capacity per SIZE + Unit Qty across all port sheets."""
     rules = {}
-    size_pattern = re.compile(r"^(?:\\d+(?:\\.\\d+)?|XXS|XS|S|M|L|XL|XXL|\\d+XL)$", re.I)
+    size_pattern = re.compile(r"^(?:\d+(?:\.\d+)?|XXS|XS|S|M|L|XL|XXL|\d+XL)$", re.I)
 
     for ws in wb.worksheets:
         size_col, unit_col, blister_col, header_row = _find_rule_table_columns(ws)
