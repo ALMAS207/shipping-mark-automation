@@ -832,32 +832,35 @@ def generate_packing_list_batch(order_uploads, template_uploads, progress_callba
             progress_callback(f"Format প্রস্তুত করছি: {index}/{len(template_uploads)} — {upload.name}", 0.1 + 0.15 * index / len(template_uploads))
         prepared_templates.append(_prepare_template_for_batch(upload))
 
-    if len(prepared_templates) == 1:
-        single_template_style = prepared_templates[0][1]
-        template_for_style = None
-    else:
-        template_for_style = defaultdict(list)
-        for prepared, style in prepared_templates:
-            if not style:
-                raise ValueError(f"{prepared.name}: Format থেকে Style Number শনাক্ত করা যায়নি।")
-            template_for_style[style].append(prepared)
+    # Every Style must have its own explicitly identified Format.
+    # A single Format may be reused only for multiple Orders of that same Style.
+    template_for_style = defaultdict(list)
+    for prepared, style in prepared_templates:
+        if not style:
+            raise ValueError(
+                f"{prepared.name}: Format থেকে STYLE NO. শনাক্ত করা যায়নি। "
+                "প্রতিটি Style-এর জন্য সঠিক Format Upload করুন।"
+            )
+        template_for_style[style.upper()].append(prepared)
+
+    duplicate_styles = sorted(style for style, matches in template_for_style.items() if len(matches) > 1)
+    if duplicate_styles:
+        raise ValueError(
+            "একই Style-এর একাধিক Format Upload হয়েছে: " + ", ".join(duplicate_styles) +
+            "। প্রতিটি Style-এর জন্য একটি মাত্র Format রাখুন।"
+        )
 
     results, errors = [], []
     for index, (order_upload, order) in enumerate(parsed_orders, start=1):
-        if len(prepared_templates) == 1:
-            selected_template = prepared_templates[0][0]
-            if single_template_style and single_template_style != order["style"].upper():
-                errors.append((order_upload.name, order["style"], f"Format Style {single_template_style} এবং Order Style {order['style']} মিলছে না।"))
-                continue
-            if len(parsed_orders) > 1 and not single_template_style:
-                errors.append((order_upload.name, order["style"], "একাধিক Order-এর জন্য Format Style Number শনাক্ত করা যায়নি।"))
-                continue
-        else:
-            matches = template_for_style.get(order["style"].upper(), [])
-            if len(matches) != 1:
-                errors.append((order_upload.name, order["style"], "Format পাওয়া যায়নি" if not matches else "একই Style-এর একাধিক Format পাওয়া গেছে"))
-                continue
-            selected_template = matches[0]
+        matches = template_for_style.get(order["style"].upper(), [])
+        if len(matches) != 1:
+            errors.append((
+                order_upload.name, order["style"],
+                "এই Style-এর Format Upload করা হয়নি" if not matches
+                else "এই Style-এর জন্য একাধিক Format পাওয়া গেছে"
+            ))
+            continue
+        selected_template = matches[0]
         try:
             if progress_callback:
                 progress_callback(f"Packing List তৈরি হচ্ছে: {index}/{len(parsed_orders)} — Order {order['order_no']} / Style {order['style']}", 0.25 + 0.7 * index / len(parsed_orders))
@@ -890,8 +893,10 @@ def render_packing_list_module():
     st.markdown('<div id="packing-list-automation" class="sm-section-title">📦 Packing List Automation Pro</div>', unsafe_allow_html=True)
     st.markdown(
         "Shipping Mark Automation Pro-এর ভেতরে আলাদা Packing List Module। "
-        "একসঙ্গে একাধিক Order Sheet PDF এবং Master Packing List Format (.xls / .xlsx / .xlsm) Upload করুন। "
-        "একই Style Number-এর Format দিয়ে সংশ্লিষ্ট Order তৈরি হবে। Shipping Mark-এর আগের Generation Logic অপরিবর্তিত থাকবে।"
+        "একসঙ্গে একাধিক Order Sheet PDF এবং প্রতিটি Style-এর নিজস্ব Packing List Format (.xls / .xlsx / .xlsm) Upload করুন। "
+        "Software Order PDF-এর Style Number-এর সঙ্গে Format-এর STYLE NO. মিলিয়ে সঠিক Format বেছে নেবে। "
+        "Format-এ থাকা Size, Unit Qty, Blister Qty ও Carton Packing Rule অনুসারেই Packing List তৈরি হবে। "
+        "Shipping Mark-এর আগের Generation Logic অপরিবর্তিত থাকবে।"
     )
     left, right = st.columns(2, gap="large")
     with left:
@@ -903,10 +908,10 @@ def render_packing_list_module():
         template_files = st.file_uploader(
             "📊 Packing List Format Upload (একাধিক Excel)", type=["xls", "xlsx", "xlsm"],
             accept_multiple_files=True, key="pl_template_excels",
-            help="একসঙ্গে ১০–২০টি Format Upload করুন। প্রতিটি Format-এ STYLE NO. থাকতে হবে। একটি Format দিলে সেটি সব Order-এর জন্য ব্যবহার হবে।"
+            help="প্রতিটি Style-এর জন্য একটি Format Upload করুন। একই Style-এর একাধিক Order থাকলে সেই Style-এর একটি Format ব্যবহার হবে। প্রতিটি Format-এ STYLE NO. থাকা বাধ্যতামূলক।"
         )
     st.caption(
-        "একটি Format Upload করলে সেটি সব Order-এ ব্যবহার হবে। একাধিক Format Upload করলে Software Style Number মিলিয়ে Format বেছে নেবে। "
+        "প্রতিটি Order-এর Style Number অনুযায়ী তার নিজস্ব Format মিলিয়ে নেওয়া হবে। কোনো Style-এর Format না থাকলে সেই Order তৈরি হবে না; অন্য Style-এর Format দিয়ে বিকল্পভাবে তৈরি করা হবে না। "
         "প্রতিটি Order-এর Packing List আলাদা Excel হবে; সবগুলো ZIP-এ একসঙ্গে পাওয়া যাবে।"
     )
     if st.button("🚀 সব Order-এর Packing List তৈরি করুন", type="primary", use_container_width=True, key="generate_packing_list_batch"):
