@@ -229,6 +229,17 @@ def _find_rule_columns_legacy(ws):
 
 
 
+def _find_unit_blister_per_ctn_col(ws):
+    """Find the separate Unit blister PER CTN output column."""
+    for col in range(1, ws.max_column + 1):
+        for row in range(1, min(ws.max_row, 90) + 1):
+            here = _norm(ws.cell(row, col).value)
+            below = _norm(ws.cell(row + 1, col).value) if row < ws.max_row else ""
+            if "UNITBLISTERPERCTN" in (here + below):
+                return col
+    return None
+
+
 def _find_rule_columns(ws):
     """Return output columns from the visible two-level template headers."""
     unit_col = _header_col(ws, "UNITQTY")
@@ -347,13 +358,13 @@ def _header_col(ws, token):
                 # summary field; the rightmost one is the per-carton line total.
                 matches.append((row, col))
             elif token == "BLISTERQTY" and "TTL" not in combined and (
-                ("BLISTER" in combined and "QTY" in combined)
-                or "BLISTERPERCTN" in combined
-                or "UNITBLISTER" in combined
-                or "BLISTERCTN" in combined
+                (("BLISTER" in combined and "QTY" in combined)
+                 or "BLISTERPERCTN" in combined
+                 or "UNITBLISTER" in combined
+                 or "BLISTERCTN" in combined)
+                and "UNITBLISTERPERCTN" not in combined
             ):
-                # Formats may label this field as BLISTER QTY, UNIT BLISTER
-                # PER CTN, or BLISTER/CTN. Exclude total-summary columns.
+                # Use the distinct Blister Qty field; Unit blister PER CTN is separate.
                 matches.append((row, col))
             elif token == "CORTONMAS" and ("CORTONMAS" in combined or "CARTONMAS" in combined):
                 matches.append((row, col))
@@ -574,6 +585,7 @@ def _write_sheet(ws, port, order, groups, measurement_lookup):
     # Optional output columns: if a template header is not recognized,
     # leave that field blank and continue generating the Packing List.
     unit_col, blister_col, carton_qty_col = _find_rule_columns(ws)
+    unit_blister_per_ctn_col = _find_unit_blister_per_ctn_col(ws)
 
     # Required fields must map correctly; never silently produce a malformed list.
     colour_col = _header_col(ws, "COLOUR")
@@ -612,6 +624,8 @@ def _write_sheet(ws, port, order, groups, measurement_lookup):
 
         if unit_col:
             _set_cell_value(ws, row, unit_col, group["unit_qty"])
+        if unit_blister_per_ctn_col:
+            _set_cell_value(ws, row, unit_blister_per_ctn_col, 0)
         if blister_col:
             _set_cell_value(ws, row, blister_col, group["blister_qty"])
         if carton_qty_col:
