@@ -233,6 +233,10 @@ def _find_rule_columns(ws):
     """Return output columns from the visible two-level template headers."""
     unit_col = _header_col(ws, "UNITQTY")
     blister_col = _header_col(ws, "BLISTERQTY")
+    if not blister_col:
+        # Fallback for legacy/customer wording such as "UNIT BLISTER PER CTN".
+        _, legacy_blister_col, _ = _find_rule_columns_legacy(ws)
+        blister_col = legacy_blister_col
     qty_in_ctn_col = None
     for col in range(1, ws.max_column + 1):
         for row in range(1, min(ws.max_row, 65)):
@@ -342,8 +346,14 @@ def _header_col(ws, token):
                 # Port sheets have two TTL QTY headers: the left one is a
                 # summary field; the rightmost one is the per-carton line total.
                 matches.append((row, col))
-            elif token == "BLISTERQTY" and "BLISTER" in combined and "QTY" in combined and "TTL" not in combined:
-                # Exclude the separate TTL Blister QTY column.
+            elif token == "BLISTERQTY" and "TTL" not in combined and (
+                ("BLISTER" in combined and "QTY" in combined)
+                or "BLISTERPERCTN" in combined
+                or "UNITBLISTER" in combined
+                or "BLISTERCTN" in combined
+            ):
+                # Formats may label this field as BLISTER QTY, UNIT BLISTER
+                # PER CTN, or BLISTER/CTN. Exclude total-summary columns.
                 matches.append((row, col))
             elif token == "CORTONMAS" and ("CORTONMAS" in combined or "CARTONMAS" in combined):
                 matches.append((row, col))
