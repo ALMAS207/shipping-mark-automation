@@ -1383,8 +1383,13 @@ st.markdown("""
   <div class="sm-welcome-icon">✦</div>
   <div><strong>Welcome to Packing List &amp; Shipping Mark Automation Pro!</strong><p>Order Sheet / Order PDF থেকে Packing List তৈরি করুন এবং Packing List থেকে Shipping Mark প্রস্তুত করুন।</p></div>
 </div>
-<div id="upload-section" class="sm-upload-heading">01 &nbsp; Upload Your Excel Files</div>
+<div id="upload-section" class="sm-upload-heading">02 &nbsp; Shipping Mark Excel Upload</div>
 """, unsafe_allow_html=True)
+
+# Packing List module is placed first so the PDF upload is immediately visible.
+st.divider()
+render_packing_list_module()
+st.divider()
 
 with st.expander("কাজের নিয়ম ও গুরুত্বপূর্ণ তথ্য", expanded=False):
     st.markdown("একসঙ্গে একাধিক Style-এর আলাদা Packing List ও আলাদা Shipping Mark Format Upload করুন। Software শুধু Style No. মিলিয়ে pair করবে; Packing List ও Format-এর Order No. আলাদা হলেও Format reject করবে না। Output-এ Packing List-এর Order No. বসবে এবং QC REPORT-এ এই নিয়ম দেখাবে। প্রতিটি Style-এর Excel একটি ZIP ফাইলে দেবে। Carton range-এ 001 / 1 / 1.0 এবং cell-এর extra space থাকলেও চিনবে; Colour/Keycode/Size-এর বাইরের space স্বয়ংক্রিয়ভাবে পরিষ্কার করবে। Auto-fix করা বিষয় QC REPORT-এ লিখবে। Sheet name-এ SYDNEY, AU SYDNEY, NZ AUCKLAND বা extra space থাকলেও চিনবে। Carton সংখ্যা fixed নয়—Packing List-এর range থেকে যত Carton পাওয়া যাবে তত Label তৈরি হবে। Summary count থাকলে তার সঙ্গে মিলিয়ে দেখা হবে; অমিল হলে readable carton ranges generate হবে এবং QC REPORT-এ REVIEW warning দেখাবে। AU ও NZ Destination Master Sheet-ও output-এ থাকবে। নতুন Style-এর আলাদা numbered sheet না থাকলেও একই Destination-এর Master Layout ব্যবহার করে Shipping Mark তৈরি হবে; QC REPORT-এ fallback sheet-এর নাম থাকবে। Packing List-এর SIZE ও BLISTER QTY-এর সঙ্গে Format sheet-এর নিজস্ব SIZE ও QTY SHIPPER PACK হুবহু মিলিয়ে, তারপর সেই Format-এর Measurement Table-এর matching quantity rule থেকে DIMENSION নেওয়া হবে। Format-এর range/exact value-তে মিল না থাকলে Measurement ফাঁকা থাকবে; কোনো Default Measurement ব্যবহার হবে না। শুধু Dimension-এর শেষ মাপ 10 CM বা 13 CM হলে Shipping Mark 10% ছোট print scale-এ হবে, অন্য সব Measurement-এর print scale অপরিবর্তিত থাকবে।")
@@ -1517,6 +1522,3 @@ with st.expander("Software-এর নিয়ম / Automatic Column Mapping", expa
     """)
 
 
-# Independent Packing List Automation Pro module; existing Shipping Mark workflow remains unchanged.
-st.divider()
-render_packing_list_module()
