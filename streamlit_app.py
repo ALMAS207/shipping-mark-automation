@@ -13,7 +13,7 @@ from openpyxl.drawing.image import Image as XLImage
 from openpyxl.styles import Font, PatternFill, Alignment, Border, Side
 from openpyxl.utils.cell import range_boundaries
 
-st.set_page_config(page_title="Shipping Mark | Automation Pro", page_icon="📦", layout="wide")
+st.set_page_config(page_title="Packing List & Shipping Mark Automation Pro | K-MART", page_icon="📦", layout="wide")
 
 # Visual-only styling: Design 3 sidebar dashboard. Excel generation and print layout logic are untouched.
 st.markdown("""
@@ -1364,9 +1364,9 @@ def get_format_styles(upload):
 st.markdown("""
 <div class="sm-hero">
   <div class="sm-hero-copy">
-    <div class="sm-hero-title">Shipping Mark<br><span>Automation Pro</span></div>
+    <div class="sm-hero-title">PACKING-LIST &amp;<br><span>SHIPPING MARK</span><br>AUTOMATION PRO</div>
     <div class="sm-hero-buyer">BUYER: K-MART</div>
-    <div class="sm-hero-tag">✦ Automate Your Shipping Mark with Professional Excellence ✦</div>
+    <div class="sm-hero-tag">✦ Smart Packing List &amp; Shipping Mark Management ✦</div>
   </div>
   <div class="sm-hero-visual">
     <img class="sm-hero-photo" src="https://raw.githubusercontent.com/ALMAS207/shipping-mark-automation/main/assets/shipping_mark_hero_dashboard.webp?v=hero-fixed-2" loading="eager" decoding="async" fetchpriority="high" alt="Airplane flying above a cargo ship on the ocean">
@@ -1376,12 +1376,12 @@ st.markdown("""
 
 st.markdown("""
 <div id="home" class="sm-main-top">
-  <div><div class="sm-page-title">Dashboard Overview</div><div class="sm-page-sub">Manage your Packing List and Shipping Mark files in one place.</div></div>
+  <div><div class="sm-page-title">K-MART Automation Dashboard</div><div class="sm-page-sub">Packing List এবং Shipping Mark — দুইটি কাজ, একটি Professional Platform.</div></div>
   <div class="sm-status">● &nbsp; System Ready</div>
 </div>
 <div class="sm-welcome">
   <div class="sm-welcome-icon">✦</div>
-  <div><strong>Welcome to Shipping Mark Automation Pro!</strong><p>Packing List ও Shipping Mark Format Upload করুন এবং স্বয়ংক্রিয়ভাবে Professional Shipping Mark তৈরি করুন।</p></div>
+  <div><strong>Welcome to Packing List &amp; Shipping Mark Automation Pro!</strong><p>Order Sheet / Order PDF থেকে Packing List তৈরি করুন এবং Packing List থেকে Shipping Mark প্রস্তুত করুন।</p></div>
 </div>
 <div id="upload-section" class="sm-upload-heading">01 &nbsp; Upload Your Excel Files</div>
 """, unsafe_allow_html=True)
@@ -1489,7 +1489,7 @@ st.markdown("""
     </div>
   </div>
 </div>
-<div class="sm-footer"><div>▥ &nbsp; <b>Shipping Mark</b><br><span>Automation Pro</span></div><span>Automate Your Shipping Mark Process</span><span>Made for Garment Industry</span></div>
+<div class="sm-footer"><div>▥ &nbsp; <b>Packing List &amp; Shipping Mark</b><br><span>Automation Pro</span></div><span>BUYER: K-MART</span><span>Made for Garment Industry</span></div>
 """, unsafe_allow_html=True)
 
 
