@@ -18,6 +18,7 @@ from openpyxl.styles import Font, PatternFill, Alignment
 from openpyxl.utils import get_column_letter
 from openpyxl.cell.cell import MergedCell
 from openpyxl.utils.cell import range_boundaries
+from openpyxl.formula.translate import Translator
 
 
 PORT_CODES = {"9251": "SYDNEY", "9324": "MELBOURNE", "9402": "BRISBANE", "9601": "PERTH"}
@@ -530,11 +531,35 @@ def _write_sheet(ws, port, order, groups, measurement_lookup):
             _copy_row_style(ws, data_start, r)
         total_row += extra
 
+    # Keep any formulas from the Format's first detail row. When Quantity
+    # requires more rows than the sample template, every added row must follow
+    # the same template formula pattern as well as its formatting.
+    formula_templates = {
+        col: ws.cell(data_start, col).value
+        for col in range(1, ws.max_column + 1)
+        if isinstance(ws.cell(data_start, col).value, str)
+        and ws.cell(data_start, col).value.startswith("=")
+    }
+
     for row in range(data_start, total_row):
         for col in range(1, ws.max_column + 1):
             cell = ws.cell(row, col)
             if not isinstance(cell, MergedCell):
                 cell.value = None
+
+    # Restore and translate template formulas into every generated detail row.
+    # This prevents quantity-driven row expansion from silently dropping
+    # calculated fields that are part of the customer's supplied Format.
+    for row in range(data_start, data_start + needed):
+        if row != data_start:
+            _copy_row_style(ws, data_start, row)
+        for col, formula in formula_templates.items():
+            target = ws.cell(row, col)
+            if not isinstance(target, MergedCell):
+                source_coordinate = ws.cell(data_start, col).coordinate
+                target.value = Translator(
+                    formula, origin=source_coordinate
+                ).translate_formula(target.coordinate)
 
     # Optional output columns: if a template header is not recognized,
     # leave that field blank and continue generating the Packing List.
