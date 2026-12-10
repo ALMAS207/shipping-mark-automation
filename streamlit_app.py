@@ -902,6 +902,10 @@ def make_output(template_upload, records, qc_rows):
     # The uploaded Format controls both DIMENSION placement and the SIZE/BLISTER QTY
     # measurement lookup rules. Never substitute a Packing List dimension or a default.
     format_bases = {}
+    # Keep every exact Style + Destination Format sheet so artwork can be
+    # selected from that style only, including when the first layout copy
+    # has no embedded image but another exact style sheet does.
+    style_image_candidates = defaultdict(list)
     format_orders = set()
     destination_bases = {}
     images_by_key = {}
@@ -979,6 +983,7 @@ def make_output(template_upload, records, qc_rows):
         if not dest or not style_key:
             continue
         format_bases.setdefault((dest, style_key), candidate)
+        style_image_candidates[(dest, style_key)].append(candidate)
     data_wb.close()
 
     used_keys = list(dict.fromkeys((rec["dest"], norm_key(rec["style"])) for rec in records))
@@ -997,24 +1002,22 @@ def make_output(template_upload, records, qc_rows):
             raise ValueError(f"Shipping Mark Format-এ {dest} Destination-এর কোনো Master/Format layout sheet পাওয়া যায়নি।")
         base_by_key[key] = base
 
-        # Hanger/logo artwork is sometimes stored on the destination MASTER
-        # sheet rather than on a style-numbered sheet. Prefer the exact
-        # style layout when it contains artwork; otherwise inherit artwork
-        # from that destination's own master/layout sheet. Never borrow a
-        # logo from another destination or another style.
-        image_source = base if getattr(base, "_images", None) else None
+        # Hanger/logo artwork must come from this exact Style + Destination
+        # Format. Prefer an image-bearing copy of that exact style, then the
+        # destination MASTER only. Never borrow the first image found on an
+        # unrelated style sheet: that can place the wrong hanger/logo.
+        exact_style_candidates = style_image_candidates.get(key, [])
+        image_source = next(
+            (candidate for candidate in exact_style_candidates
+             if getattr(candidate, "_images", None)),
+            None,
+        )
         if image_source is None:
             destination_master = destination_bases.get(dest)
-            if destination_master is not None and getattr(destination_master, "_images", None):
+            if (destination_master is not None
+                    and is_destination_master_title(destination_master.title, dest)
+                    and getattr(destination_master, "_images", None)):
                 image_source = destination_master
-        if image_source is None:
-            same_destination_candidates = [
-                candidate for candidate in wb.worksheets
-                if destination_key(candidate.title) == dest
-                and getattr(candidate, "_images", None)
-            ]
-            if same_destination_candidates:
-                image_source = same_destination_candidates[0]
 
         image_source_by_key[key] = image_source.title if image_source is not None else ""
         images_by_key[key] = [
