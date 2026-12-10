@@ -703,16 +703,15 @@ def _write_sheet(ws, port, order, groups, measurement_lookup):
 
     port_qty = sum(g["qty_per_carton"] * g["carton_count"] for g in groups)
     carton_total = sum(g["carton_count"] for g in groups)
-    # Preserve every port sheet's supplied upper/header and summary layout.
-    # Sydney is the master for the linked description/order/style/dept labels;
-    # the other three sheets retain their original cross-sheet formulas or
-    # their own supplied values. Never write to fixed G38/I38 cells: those
-    # coordinates contain port-specific weight/formula/layout fields.
-    if port == "SYDNEY":
-        _set_cell_value(ws, 37, 1, order.get("description") or ws["A37"].value, data_start)
-        _set_cell_value(ws, 38, 1, f"ORDER NO.{order['order_no']}", data_start)
-        _set_cell_value(ws, 39, 1, f"STYLE NO. {order['style']}", data_start)
-        _set_cell_value(ws, 40, 1, f"DEPT NO :{order['department']}", data_start)
+    # Populate the upper description/order/style/department block on EVERY
+    # port sheet. Some customer templates do not carry working cross-sheet
+    # formulas in Melbourne/Brisbane/Perth, which left those three headers blank.
+    # Keep all other port-specific header, weight, formula and print-layout cells
+    # untouched (especially the fixed G38/I38 fields).
+    _set_cell_value(ws, 37, 1, order.get("description") or ws["A37"].value, data_start)
+    _set_cell_value(ws, 38, 1, f"ORDER NO.{order['order_no']}", data_start)
+    _set_cell_value(ws, 39, 1, f"STYLE NO. {order['style']}", data_start)
+    _set_cell_value(ws, 40, 1, f"DEPT NO :{order['department']}", data_start)
 
     # Keep template gross/net weight formulas and update their total-row references.
     gross_col, net_col = _top_weight_columns(ws)
