@@ -917,6 +917,8 @@ def make_output(template_upload, records, qc_rows):
     # Cross-destination fallback: same Style + SIZE + BLISTER QTY may use
     # a measurement defined in any of the four AU port Format sections.
     dimension_rules_any_port = defaultdict(list)
+    # A Port is active only when the Packing List contains carton records for it.
+    active_destinations = {rec["dest"] for rec in records}
 
     for candidate in wb.worksheets:
         data_sheet = data_wb[candidate.title]
@@ -978,7 +980,8 @@ def make_output(template_upload, records, qc_rows):
                 is_destination_master_title(current_base.title, dest))
             if current_base is None or (is_master_layout and not current_is_master):
                 destination_bases[dest] = candidate
-        if dest and is_destination_master_title(candidate.title, dest):
+        # Do not retain blank Port master tabs that are absent from this Packing List.
+        if dest and dest in active_destinations and is_destination_master_title(candidate.title, dest):
             master_sheets.append(candidate)
         if not dest or not style_key:
             continue
@@ -1026,8 +1029,8 @@ def make_output(template_upload, records, qc_rows):
         ]
 
     masters = set(base_by_key.values())
-    # Keep every destination master sheet in the final workbook, as requested.
-    # Do not clear images from originals: their hanger/logo artwork must remain.
+    # Keep only masters for Ports present in the Packing List.
+    # Do not clear images from retained originals: their hanger/logo artwork remains.
     keep_originals = set(master_sheets)
     for sh in list(wb.worksheets):
         if sh not in masters and sh not in keep_originals:
@@ -1405,7 +1408,7 @@ render_packing_list_module()
 st.divider()
 
 with st.expander("কাজের নিয়ম ও গুরুত্বপূর্ণ তথ্য", expanded=False):
-    st.markdown("একসঙ্গে একাধিক Style-এর আলাদা Packing List ও আলাদা Shipping Mark Format Upload করুন। Software শুধু Style No. মিলিয়ে pair করবে; Packing List ও Format-এর Order No. আলাদা হলেও Format reject করবে না। Output-এ Packing List-এর Order No. বসবে এবং QC REPORT-এ এই নিয়ম দেখাবে। প্রতিটি Style-এর Excel একটি ZIP ফাইলে দেবে। Carton range-এ 001 / 1 / 1.0 এবং cell-এর extra space থাকলেও চিনবে; Colour/Keycode/Size-এর বাইরের space স্বয়ংক্রিয়ভাবে পরিষ্কার করবে। Auto-fix করা বিষয় QC REPORT-এ লিখবে। Sheet name-এ SYDNEY, AU SYDNEY, NZ AUCKLAND বা extra space থাকলেও চিনবে। Carton সংখ্যা fixed নয়—Packing List-এর range থেকে যত Carton পাওয়া যাবে তত Label তৈরি হবে। Summary count থাকলে তার সঙ্গে মিলিয়ে দেখা হবে; অমিল হলে readable carton ranges generate হবে এবং QC REPORT-এ REVIEW warning দেখাবে। AU ও NZ Destination Master Sheet-ও output-এ থাকবে। নতুন Style-এর আলাদা numbered sheet না থাকলেও একই Destination-এর Master Layout ব্যবহার করে Shipping Mark তৈরি হবে; QC REPORT-এ fallback sheet-এর নাম থাকবে। Packing List-এর SIZE ও BLISTER QTY-এর সঙ্গে Format sheet-এর নিজস্ব SIZE ও QTY SHIPPER PACK হুবহু মিলিয়ে, তারপর সেই Format-এর Measurement Table-এর matching quantity rule থেকে DIMENSION নেওয়া হবে। Format-এর range/exact value-তে মিল না থাকলে Measurement ফাঁকা থাকবে; কোনো Default Measurement ব্যবহার হবে না। শুধু Dimension-এর শেষ মাপ 10 CM বা 13 CM হলে Shipping Mark 10% ছোট print scale-এ হবে, অন্য সব Measurement-এর print scale অপরিবর্তিত থাকবে।")
+    st.markdown("একসঙ্গে একাধিক Style-এর আলাদা Packing List ও আলাদা Shipping Mark Format Upload করুন। Software শুধু Style No. মিলিয়ে pair করবে; Packing List ও Format-এর Order No. আলাদা হলেও Format reject করবে না। Output-এ Packing List-এর Order No. বসবে এবং QC REPORT-এ এই নিয়ম দেখাবে। প্রতিটি Style-এর Excel একটি ZIP ফাইলে দেবে। Carton range-এ 001 / 1 / 1.0 এবং cell-এর extra space থাকলেও চিনবে; Colour/Keycode/Size-এর বাইরের space স্বয়ংক্রিয়ভাবে পরিষ্কার করবে। Auto-fix করা বিষয় QC REPORT-এ লিখবে। Sheet name-এ SYDNEY, AU SYDNEY, NZ AUCKLAND বা extra space থাকলেও চিনবে। Carton সংখ্যা fixed নয়—Packing List-এর range থেকে যত Carton পাওয়া যাবে তত Label তৈরি হবে। Summary count থাকলে তার সঙ্গে মিলিয়ে দেখা হবে; অমিল হলে readable carton ranges generate হবে এবং QC REPORT-এ REVIEW warning দেখাবে। শুধু Packing List-এ থাকা Destination-এর Master Sheet output-এ থাকবে। নতুন Style-এর আলাদা numbered sheet না থাকলেও একই Destination-এর Master Layout ব্যবহার করে Shipping Mark তৈরি হবে; QC REPORT-এ fallback sheet-এর নাম থাকবে। Packing List-এর SIZE ও BLISTER QTY-এর সঙ্গে Format sheet-এর নিজস্ব SIZE ও QTY SHIPPER PACK হুবহু মিলিয়ে, তারপর সেই Format-এর Measurement Table-এর matching quantity rule থেকে DIMENSION নেওয়া হবে। Format-এর range/exact value-তে মিল না থাকলে Measurement ফাঁকা থাকবে; কোনো Default Measurement ব্যবহার হবে না। শুধু Dimension-এর শেষ মাপ 10 CM বা 13 CM হলে Shipping Mark 10% ছোট print scale-এ হবে, অন্য সব Measurement-এর print scale অপরিবর্তিত থাকবে।")
 upload_col1, upload_col2 = st.columns(2, gap="large")
 with upload_col1:
     packing_files = st.file_uploader(
@@ -1513,12 +1516,12 @@ st.markdown("""
 
 st.divider()
 st.caption("প্রতিদিন নতুন Order-এর Packing List (.XLS/.XLSX/.XLSM) এবং Shipping Mark Format (.XLSX) Upload করলেই তৈরি হবে। Destination sheet-এর নামের extra space, slash, hyphen এবং AU prefix উপেক্ষা হবে; Carton range-এ 001 / 1 / 1.0 numeric text গ্রহণযোগ্য এবং output carton number-এ leading zero বাদ যাবে; Packing List-এর SIZE ও BLISTER QTY অনুযায়ী Format-এর Measurement Table থেকে DIMENSION বসানো হবে।")
-st.caption("AU SYDNEY এবং NZ AUCKLAND master sheet-সহ Format-এর সব প্রাসঙ্গিক Destination Master Sheet output-এ রাখা হবে; Carton label-গুলো Master Layout থেকে তৈরি হবে।")
+st.caption("Packing List-এ যে Port থাকবে, শুধু সেই Port-এর Shipping Mark ও সংশ্লিষ্ট Master Layout output-এ থাকবে; অনুপস্থিত Port-এর খালি Master Sheet বা অতিরিক্ত Label তৈরি হবে না।")
 
 with st.expander("Software-এর নিয়ম / Automatic Column Mapping", expanded=True):
     st.markdown("""
     - Packing List ও Format-এর Order No. আলাদা হলেও সমস্যা নেই; pair হবে Style No. দিয়ে এবং output-এ Packing List-এর Order No. বসবে
-    - Destination Sheet: SYDNEY, MELBOURNE, BRISBANE, PERTH এবং NZ/AUCKLAND; extra space, slash, hyphen ও country prefix থাকলেও চিনবে
+    - Destination Sheet: SYDNEY, MELBOURNE, BRISBANE, PERTH এবং NZ/AUCKLAND; তবে Packing List-এ যে Port থাকবে, শুধু সেই Port-এর Shipping Mark ও Master Sheet output হবে
     - Carton Range: Column A–B, Row 44 থেকে; 001 / 1 / 1.0 numeric text গ্রহণযোগ্য, output-এ leading zero বাদ যাবে
     - Colour: Column G | Keycode: Column I | Size: Column J
     - QTY ISSUE PACK ও QTY SHIPPER PACK Packing List-এর header থেকে শনাক্ত হবে
