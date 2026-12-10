@@ -559,6 +559,16 @@ def build_records(upload):
         if dest not in sheets:
             continue
         rows = sheets[dest]
+        # A workbook may contain all four AU Port tabs even when only 1–3
+        # Ports have Packing List carton ranges. Ignore truly empty Port tabs;
+        # keep partially entered ranges visible to the normal validation below.
+        has_carton_data = any(
+            parse_carton_number(get_cell(rows, r, 1)) is not None
+            or parse_carton_number(get_cell(rows, r, 2)) is not None
+            for r in range(44, len(rows) + 1)
+        )
+        if not has_carton_data:
+            continue
         order, style, dept, desc = metadata(rows)
         if not all((order, style, dept, desc)):
             missing_meta = [n for n, v in (("Order No.", order), ("Style No.", style),
