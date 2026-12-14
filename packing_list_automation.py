@@ -188,31 +188,39 @@ def parse_order_pdf(upload):
 
 
 def _find_rule_table_columns(ws):
-    """Detect SIZE, Unit Qty and Blister Qty from each port sheet's two-row header."""
-    size_pattern = re.compile(r"^(?:\d+(?:\.\d+)?|XXS|XS|S|M|L|XL|XXL|\d+XL)$", re.I)
-    scan_rows = min(ws.max_row, 65)
-    scan_cols = min(ws.max_column, 40)
+    """Detect the SIZE + Unit Qty + Blister Qty rule columns across split/merged two-row headers."""
+    size_pattern = re.compile(r"^(?:\\d+(?:\\.\\d+)?|XXS|XS|S|M|L|XL|XXL|\\d+XL)$", re.I)
+    scan_rows = min(ws.max_row, 80)
+    scan_cols = min(ws.max_column, 50)
 
+    # A customer format may put SIZE on the lower header row while Unit/Blister
+    # are on the upper row. Inspect each adjacent row pair as one header.
     for header_row in range(1, scan_rows):
         candidates = {"size": [], "unit": [], "blister": []}
         for col in range(1, scan_cols + 1):
             here = _norm(ws.cell(header_row, col).value)
             below = _norm(ws.cell(header_row + 1, col).value)
-            if "SIZE" in here and "KEYCODE" not in here:
+            combined = here + below
+
+            if "SIZE" in combined and "KEYCODE" not in combined:
                 candidates["size"].append(col)
-            if "UNIT" in here and ("QTY" in here or "QTY" in below) and "TTL" not in here:
+            if "UNIT" in combined and "QTY" in combined and "TTL" not in combined:
                 candidates["unit"].append(col)
-            if "BLISTER" in here and ("QTY" in here or "QTY" in below) and "TTL" not in here:
-                candidates["blister"].append(col)
+            if "BLISTER" in combined and "QTY" in combined and "TTL" not in combined:
+                # Do not mistake the separate "Unit blister PER CTN" field
+                # for the actual per-carton Blister Qty rule column.
+                if "UNITBLISTERPERCTN" not in combined:
+                    candidates["blister"].append(col)
 
         if not all(candidates.values()):
             continue
 
-        # Distinguish the real SIZE column from the KEY CODE column's sub-header.
+        # Select the actual garment-size column by checking its data values,
+        # not merely the text in its header (KEY CODE may also contain SIZE).
         size_scores = {}
         for col in candidates["size"]:
             score = 0
-            for row in range(header_row + 2, min(ws.max_row, header_row + 25) + 1):
+            for row in range(header_row + 2, min(ws.max_row, header_row + 35) + 1):
                 value = str(ws.cell(row, col).value or "").strip().replace('"', "").upper().replace(" ", "")
                 if size_pattern.fullmatch(value):
                     score += 1
@@ -221,8 +229,31 @@ def _find_rule_table_columns(ws):
         if size_scores[size_col] == 0:
             continue
 
+        # Some templates repeat headers across ports; use the first valid
+        # Unit Qty / Blister Qty pair found in this same header band.
         return size_col, candidates["unit"][0], candidates["blister"][0], header_row
 
+    # Legacy fallback: find the columns independently, then validate the
+    # candidate size column using actual size-like values beneath the header.
+    unit_col, blister_col, _ = _find_rule_columns_legacy(ws)
+    size_candidates = []
+    for row in range(1, scan_rows + 1):
+        for col in range(1, scan_cols + 1):
+            combined = _norm(ws.cell(row, col).value) + (
+                _norm(ws.cell(row + 1, col).value) if row < ws.max_row else ""
+            )
+            if "SIZE" in combined and "KEYCODE" not in combined:
+                score = sum(
+                    1 for rr in range(row + 2, min(ws.max_row, row + 35) + 1)
+                    if size_pattern.fullmatch(
+                        str(ws.cell(rr, col).value or "").strip().replace('"', "").upper().replace(" ", "")
+                    )
+                )
+                if score:
+                    size_candidates.append((score, col, row))
+    if unit_col and blister_col and size_candidates:
+        _, size_col, header_row = max(size_candidates)
+        return size_col, unit_col, blister_col, header_row
     return None, None, None, None
 
 
@@ -758,278 +789,3 @@ def _write_sheet(ws, port, order, groups, measurement_lookup):
     carton_measure_col = _header_col(ws, "CORTONMAS")
     if carton_measure_col:
         _set_cell_value(ws, total_row, carton_measure_col, None, data_start)
-
-    row_delta = needed - available
-    if ws.print_area and row_delta:
-        try:
-            area_ref = str(ws.print_area).split("!")[-1].replace("$", "")
-            min_col, min_row, max_col, max_row = range_boundaries(area_ref)
-            ws.print_area = f"{get_column_letter(min_col)}{min_row}:{get_column_letter(max_col)}{max_row + row_delta}"
-        except Exception:
-            pass
-    return port_qty, carton_total
-
-def generate_packing_list(order_upload, template_upload, parsed_order=None):
-    order = parsed_order if parsed_order is not None else parse_order_pdf(order_upload)
-    wb, output_is_xlsm = _load_template_workbook(template_upload)
-    # Ask Excel/LibreOffice to recalculate preserved Gross/Net weight formulas on open.
-    wb.calculation.fullCalcOnLoad = True
-    wb.calculation.forceFullCalc = True
-    rules = extract_carton_rules(wb)
-
-    measurement_lookup = _build_carton_measure_lookup(wb)
-    # Generate only the destinations actually present in this Order PDF.
-    # This supports NZ orders with AUCKLAND only, and AU orders with any 1–4 ports,
-    # without requiring unrelated destination sheets in the supplied template.
-    active_ports = list(dict.fromkeys(
-        port for rec in order["records"]
-        for port, qty in rec["locations"].items() if qty > 0
-    ))
-    if not active_ports:
-        raise ValueError("Order PDF-এ কোনো বৈধ Destination / Port Quantity পাওয়া যায়নি।")
-
-    groups_by_port = {}
-    # Keep one continuous carton serial sequence across the active ports only.
-    next_carton_serial = 1
-    for port in active_ports:
-        port_groups = _carton_groups(order["records"], port, rules)
-        for group in port_groups:
-            span = group["carton_end"] - group["carton_start"] + 1
-            group["carton_start"] = next_carton_serial
-            group["carton_end"] = next_carton_serial + span - 1
-            next_carton_serial += span
-        groups_by_port[port] = port_groups
-
-    port_totals = {}
-    for ws in wb.worksheets:
-        port = _port_for_sheet(ws.title)
-        if not port or port not in active_ports:
-            continue
-        port_totals[port] = _write_sheet(ws, port, order, groups_by_port.get(port, []), measurement_lookup)
-
-    missing = sorted(set(active_ports) - set(port_totals))
-    if missing:
-        raise ValueError("Order PDF-এ থাকা এই Port-এর Sheet Format Excel-এ নেই: " + ", ".join(missing))
-
-    generated_total = sum(qty for qty, _ in port_totals.values())
-    if generated_total != order["order_total"]:
-        raise ValueError(
-            f"QC Failed: Order Total {order['order_total']:,}, Packing List Total {generated_total:,}।"
-        )
-
-    if "QC REPORT" in wb.sheetnames:
-        del wb["QC REPORT"]
-    qc = wb.create_sheet("QC REPORT")
-    qc.append(["PACKING LIST AUTOMATION PRO - QC REPORT", ""])
-    qc.append(["Order Number", order["order_no"]])
-    qc.append(["Style Number", order["style"]])
-    qc.append(["Department", order["department"]])
-    qc.append(["Order Total Qty", order["order_total"]])
-    qc.append(["Generated Total Qty", generated_total])
-    qc.append(["Quantity Check", "PASS" if generated_total == order["order_total"] else "FAIL"])
-    qc.append([])
-    qc.append(["Port", "Order Qty", "Generated Qty", "Cartons", "QC"])
-    for port in active_ports:
-        expected = sum(r["locations"].get(port, 0) for r in order["records"])
-        actual, cartons = port_totals[port]
-        qc.append([port, expected, actual, cartons, "PASS" if expected == actual else "FAIL"])
-    qc.append([])
-    qc.append(["Pack No.", "Keycode", "Colour", "Size", "Order Qty", "Port Split Qty"])
-    for rec in order["records"]:
-        qc.append([
-            rec["pack_no"], rec["keycode"], rec["colour"], rec["size"],
-            rec["total_qty"], sum(rec["locations"].values())
-        ])
-    for cell in qc[1]:
-        cell.font = Font(bold=True, color="FFFFFF")
-        cell.fill = PatternFill("solid", fgColor="17365D")
-    for cell in qc[9]:
-        cell.font = Font(bold=True, color="FFFFFF")
-        cell.fill = PatternFill("solid", fgColor="1F4E78")
-    for cell in qc[15]:
-        cell.font = Font(bold=True, color="FFFFFF")
-        cell.fill = PatternFill("solid", fgColor="1F4E78")
-    for col, width in {"A": 28, "B": 20, "C": 20, "D": 16, "E": 14, "F": 18}.items():
-        qc.column_dimensions[col].width = width
-    for row in qc.iter_rows():
-        for cell in row:
-            cell.alignment = Alignment(vertical="center", wrap_text=True)
-    qc.freeze_panes = "A10"
-    qc.sheet_view.showGridLines = False
-
-    output = BytesIO()
-    wb.save(output)
-    output.seek(0)
-    return output.getvalue(), order, port_totals, sum(len(v) for v in groups_by_port.values()), output_is_xlsm
-
-
-
-def _template_style_number_from_workbook(wb, filename):
-    found = set()
-    for ws in wb.worksheets:
-        for row in ws.iter_rows(min_row=1, max_row=min(ws.max_row, 40), values_only=True):
-            for value in row:
-                match = re.search(r"STYLE\s*NO\.?\s*[:.]?\s*([A-Z0-9-]+)", str(value or "").strip(), re.I)
-                if match:
-                    found.add(match.group(1).upper())
-    if len(found) == 1:
-        return next(iter(found))
-    if len(found) > 1:
-        raise ValueError(f"{filename}: Format-এ একাধিক Style Number পাওয়া গেছে: {', '.join(sorted(found))}")
-    return None
-
-
-def _prepare_template_for_batch(template_upload):
-    # Convert legacy .xls once per uploaded Format, not once per Order.
-    wb, is_xlsm = _load_template_workbook(template_upload)
-    style = _template_style_number_from_workbook(wb, template_upload.name)
-    buffer = BytesIO()
-    wb.save(buffer)
-    payload = buffer.getvalue()
-    normalized_name = str(Path(template_upload.name).with_suffix(".xlsm" if is_xlsm else ".xlsx"))
-    prepared = SimpleNamespace(name=normalized_name, getvalue=lambda data=payload: data)
-    return prepared, style
-
-
-def generate_packing_list_batch(order_uploads, template_uploads, progress_callback=None):
-    if not order_uploads:
-        raise ValueError("কমপক্ষে একটি Order Sheet PDF Upload করুন।")
-    if not template_uploads:
-        raise ValueError("কমপক্ষে একটি Packing List Format Upload করুন।")
-
-    parsed_orders = []
-    for index, upload in enumerate(order_uploads, start=1):
-        if progress_callback:
-            progress_callback(f"Order PDF পড়ছি: {index}/{len(order_uploads)} — {upload.name}", 0.1 * index / len(order_uploads))
-        parsed_orders.append((upload, parse_order_pdf(upload)))
-
-    prepared_templates = []
-    for index, upload in enumerate(template_uploads, start=1):
-        if progress_callback:
-            progress_callback(f"Format প্রস্তুত করছি: {index}/{len(template_uploads)} — {upload.name}", 0.1 + 0.15 * index / len(template_uploads))
-        prepared_templates.append(_prepare_template_for_batch(upload))
-
-    # Every Style must have its own explicitly identified Format.
-    # A single Format may be reused only for multiple Orders of that same Style.
-    template_for_style = defaultdict(list)
-    for prepared, style in prepared_templates:
-        if not style:
-            raise ValueError(
-                f"{prepared.name}: Format থেকে STYLE NO. শনাক্ত করা যায়নি। "
-                "প্রতিটি Style-এর জন্য সঠিক Format Upload করুন।"
-            )
-        template_for_style[style.upper()].append(prepared)
-
-    duplicate_styles = sorted(style for style, matches in template_for_style.items() if len(matches) > 1)
-    if duplicate_styles:
-        raise ValueError(
-            "একই Style-এর একাধিক Format Upload হয়েছে: " + ", ".join(duplicate_styles) +
-            "। প্রতিটি Style-এর জন্য একটি মাত্র Format রাখুন।"
-        )
-
-    results, errors = [], []
-    for index, (order_upload, order) in enumerate(parsed_orders, start=1):
-        matches = template_for_style.get(order["style"].upper(), [])
-        if len(matches) != 1:
-            errors.append((
-                order_upload.name, order["style"],
-                "এই Style-এর Format Upload করা হয়নি" if not matches
-                else "এই Style-এর জন্য একাধিক Format পাওয়া গেছে"
-            ))
-            continue
-        selected_template = matches[0]
-        try:
-            if progress_callback:
-                progress_callback(f"Packing List তৈরি হচ্ছে: {index}/{len(parsed_orders)} — Order {order['order_no']} / Style {order['style']}", 0.25 + 0.7 * index / len(parsed_orders))
-            output, generated_order, port_totals, row_count, output_is_xlsm = generate_packing_list(
-                order_upload, selected_template, parsed_order=order
-            )
-            extension = "xlsm" if output_is_xlsm else "xlsx"
-            filename = f"{generated_order['order_no']}_{generated_order['style']}_Packing_List.{extension}"
-            results.append({"filename": filename, "data": output, "order": generated_order, "port_totals": port_totals, "row_count": row_count})
-        except Exception as exc:
-            errors.append((order_upload.name, order["style"], f"{exc}\n{traceback.format_exc()}"))
-
-    if not results and errors:
-        detail = "\n".join(f"{name} ({style}): {reason}" for name, style, reason in errors)
-        raise ValueError("কোনো Packing List তৈরি হয়নি:\n" + detail)
-
-    if progress_callback:
-        progress_callback("সব Packing List তৈরি হয়েছে; ZIP ফাইল প্রস্তুত হচ্ছে...", 0.98)
-    archive = BytesIO()
-    with zipfile.ZipFile(archive, "w", compression=zipfile.ZIP_DEFLATED) as bundle:
-        for result in results:
-            bundle.writestr(result["filename"], result["data"])
-    archive.seek(0)
-    if progress_callback:
-        progress_callback("সম্পন্ন", 1.0)
-    return results, errors, archive.getvalue()
-
-
-def render_packing_list_module():
-    st.markdown('<div id="packing-list-automation" class="sm-section-title">📦 Packing List Automation Pro</div>', unsafe_allow_html=True)
-    st.markdown(
-        "Shipping Mark Automation Pro-এর ভেতরে আলাদা Packing List Module। "
-        "একসঙ্গে একাধিক Order Sheet PDF এবং প্রতিটি Style-এর নিজস্ব Packing List Format (.xls / .xlsx / .xlsm) Upload করুন। "
-        "Software Order PDF-এর Style Number-এর সঙ্গে Format-এর STYLE NO. মিলিয়ে সঠিক Format বেছে নেবে। "
-        "Format-এ থাকা Size, Unit Qty, Blister Qty ও Carton Packing Rule অনুসারেই Packing List তৈরি হবে। "
-        "Shipping Mark-এর আগের Generation Logic অপরিবর্তিত থাকবে।"
-    )
-    left, right = st.columns(2, gap="large")
-    with left:
-        order_files = st.file_uploader(
-            "📄 Order Sheet Upload (একাধিক PDF)", type=["pdf"], accept_multiple_files=True,
-            key="pl_order_pdfs", help="একসঙ্গে ১০–২০টি বা প্রয়োজনমতো Order Sheet PDF Upload করুন।"
-        )
-    with right:
-        template_files = st.file_uploader(
-            "📊 Packing List Format Upload (একাধিক Excel)", type=["xls", "xlsx", "xlsm"],
-            accept_multiple_files=True, key="pl_template_excels",
-            help="প্রতিটি Style-এর জন্য একটি Format Upload করুন। একই Style-এর একাধিক Order থাকলে সেই Style-এর একটি Format ব্যবহার হবে। প্রতিটি Format-এ STYLE NO. থাকা বাধ্যতামূলক।"
-        )
-    st.caption(
-        "প্রতিটি Order-এর Style Number অনুযায়ী তার নিজস্ব Format মিলিয়ে নেওয়া হবে। কোনো Style-এর Format না থাকলে সেই Order তৈরি হবে না; অন্য Style-এর Format দিয়ে বিকল্পভাবে তৈরি করা হবে না। "
-        "প্রতিটি Order-এর Packing List আলাদা Excel হবে; সবগুলো ZIP-এ একসঙ্গে পাওয়া যাবে।"
-    )
-    if st.button("🚀 সব Order-এর Packing List তৈরি করুন", type="primary", use_container_width=True, key="generate_packing_list_batch"):
-        if not order_files or not template_files:
-            st.error("কমপক্ষে একটি Order Sheet PDF এবং একটি Packing List Format Upload করুন।")
-        else:
-            try:
-                progress_text = st.empty()
-                progress_bar = st.progress(0.0)
-                def update_batch_progress(message, fraction):
-                    progress_text.info(message)
-                    progress_bar.progress(max(0.0, min(1.0, float(fraction))))
-                with st.spinner(f"{len(order_files)}টি Order এবং {len(template_files)}টি Format প্রসেস হচ্ছে..."):
-                    results, errors, zip_data = generate_packing_list_batch(
-                        order_files, template_files, progress_callback=update_batch_progress
-                    )
-                progress_text.success("Generation সম্পন্ন হয়েছে।")
-                progress_bar.progress(1.0)
-                st.success(f"সফল! {len(results)}টি Packing List তৈরি হয়েছে।")
-                st.download_button(
-                    "⬇️ সব Packing List একসঙ্গে ZIP Download",
-                    data=zip_data, file_name="Packing_Lists_Batch.zip",
-                    mime="application/zip", use_container_width=True, key="download_packing_list_batch_zip",
-                )
-                for result in results:
-                    order = result["order"]
-                    with st.expander(f"✅ Order {order['order_no']} | Style {order['style']} | {order['order_total']:,} pcs"):
-                        cols = st.columns(4)
-                        for col, (port, (qty, cartons)) in zip(cols, result["port_totals"].items()):
-                            col.metric(port, f"{qty:,} pcs", f"{cartons} cartons")
-                        ext = result["filename"].rsplit(".", 1)[-1].lower()
-                        mime = "application/vnd.ms-excel.sheet.macroEnabled.12" if ext == "xlsm" else "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
-                        st.download_button(
-                            f"⬇️ {result['filename']}", data=result["data"],
-                            file_name=result["filename"], mime=mime,
-                            key=f"download_{order['order_no']}_{order['style']}",
-                        )
-                if errors:
-                    st.warning(f"{len(errors)}টি Order তৈরি হয়নি। নিচে কারণ দেওয়া হলো:")
-                    for filename, style, reason in errors:
-                        st.error(f"{filename} | Style {style}: {reason}")
-            except Exception as exc:
-                st.error(f"Batch Packing List তৈরি হয়নি: {exc}")
-                st.warning("একাধিক Format দিলে প্রতিটি Format-এর Style Number যেন Order PDF-এর Style Number-এর সঙ্গে মেলে।")
