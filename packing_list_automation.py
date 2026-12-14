@@ -416,9 +416,11 @@ def _load_template_workbook(template_upload):
                 )
                 # xlrd stores the XF background directly on xf.background;
                 # there is no Book.background_list/background_index attribute.
-                bg = xf.background
-                fg = colour(source, getattr(bg, "pattern_colour_index", None))
-                fill_pattern = getattr(bg, "fill_pattern", 0)
+                # Safely read the XF fill object. Never access the non-existent
+                # Book.background_list attribute (the source of the reported crash).
+                bg = getattr(xf, "background", None)
+                fg = colour(source, getattr(bg, "pattern_colour_index", None)) if bg is not None else None
+                fill_pattern = getattr(bg, "fill_pattern", 0) if bg is not None else 0
                 if fg and fill_pattern:
                     out.fill = XLPatternFill(fill_type="solid", fgColor=fg)
                 borders = source.border_list[xf.border_index]
