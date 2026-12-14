@@ -1,15 +1,8 @@
 import re
-import os
-import shutil
-import subprocess
-import tempfile
-import zipfile
-import traceback
 from io import BytesIO
 from copy import copy
 from pathlib import Path
 from collections import defaultdict
-from types import SimpleNamespace
 
 import streamlit as st
 from openpyxl import load_workbook, Workbook
@@ -17,28 +10,12 @@ from openpyxl.styles import Font, PatternFill, Alignment
 from openpyxl.utils import get_column_letter
 from openpyxl.cell.cell import MergedCell
 from openpyxl.utils.cell import range_boundaries
-from openpyxl.formula.translate import Translator
 
 
-# Destination LOCN codes from AU and NZ Order PDFs.
-# Keep 9751 mapped to AUCKLAND so NZ/Auckland orders generate their own port sheet.
-PORT_CODES = {
-    "9251": "SYDNEY",
-    "9324": "MELBOURNE",
-    "9402": "BRISBANE",
-    "9601": "PERTH",
-    "9751": "AUCKLAND",
-}
-
-
-def _resolve_port_code(code):
-    """Normalize LOCN code text before resolving the destination."""
-    normalized = re.sub(r"\D", "", str(code or ""))
-    return PORT_CODES.get(normalized)
+PORT_CODES = {"9251": "SYDNEY", "9324": "MELBOURNE", "9402": "BRISBANE", "9601": "PERTH", "9751": "AUCKLAND"}
 PORT_ALIASES = {
     "SYDNEY": ("SYDNEY",), "MELBOURNE": ("MELBOURNE",),
-    "BRISBANE": ("BRISBANE",), "PERTH": ("PERTH",),
-    "AUCKLAND": ("AUCKLAND",),
+    "BRISBANE": ("BRISBANE",), "PERTH": ("PERTH",), "AUCKLAND": ("AUCKLAND",),
 }
 
 
@@ -53,53 +30,11 @@ def _num(value):
     return int(float(m.group())) if m else 0
 
 
-def _load_template_workbook(template_upload):
-    """Load .xlsx/.xlsm directly; convert legacy binary .xls (including mislabeled .XLSX) via LibreOffice."""
-    raw = template_upload.getvalue()
-    if not raw:
-        raise ValueError("Packing List Format ফাইলটি খালি।")
-
-    if zipfile.is_zipfile(BytesIO(raw)):
-        is_xlsm = str(getattr(template_upload, "name", "")).lower().endswith(".xlsm")
-        try:
-            return load_workbook(BytesIO(raw), keep_vba=is_xlsm), is_xlsm
-        except Exception as exc:
-            raise ValueError(f"Excel Format ফাইলটি খোলা যায়নি: {exc}") from exc
-
-    # Legacy Excel .xls uses the OLE Compound File signature.
-    if raw[:8] == bytes.fromhex("D0CF11E0A1B11AE1"):
-        soffice = shutil.which("soffice") or shutil.which("libreoffice")
-        if not soffice:
-            raise ValueError(
-                "এটি পুরোনো binary .xls ফাইল (নাম .XLSX হলেও)। "
-                "Server-এ LibreOffice converter পাওয়া যাচ্ছে না; packages.txt-এ libreoffice-calc install নিশ্চিত করুন।"
-            )
-        with tempfile.TemporaryDirectory(prefix="packing_list_xls_") as temp_dir:
-            source_path = os.path.join(temp_dir, "packing_list_source.xls")
-            with open(source_path, "wb") as source_file:
-                source_file.write(raw)
-            profile = "file://" + os.path.join(temp_dir, "lo_profile")
-            result = subprocess.run(
-                [soffice, f"-env:UserInstallation={profile}", "--headless",
-                 "--convert-to", "xlsx", "--outdir", temp_dir, source_path],
-                capture_output=True, text=True, timeout=120
-            )
-            converted_path = os.path.join(temp_dir, "packing_list_source.xlsx")
-            if result.returncode != 0 or not os.path.exists(converted_path):
-                detail = (result.stderr or result.stdout or "Unknown conversion error").strip()
-                raise ValueError(f".xls থেকে .xlsx Conversion হয়নি: {detail}")
-            with open(converted_path, "rb") as converted_file:
-                converted_bytes = converted_file.read()
-        return load_workbook(BytesIO(converted_bytes)), False
-
-    raise ValueError("Format ফাইলটি বৈধ .xls / .xlsx / .xlsm নয়। Excel-এ খুলে Save As করে আবার Upload করুন।")
-
-
 def parse_order_pdf(upload):
     try:
         import fitz
     except ImportError as exc:
-        raise RuntimeError("PDF পড়ার জন্য PyMuPDF install হয়নি। requirements.txt-এ PyMuPDF>=1.24 আছে; Streamlit Cloud Reboot দিয়ে dependency install করুন।") from exc
+        raise RuntimeError("PDF reader dependency PyMuPDF is missing. Check requirements.txt and reboot Streamlit Cloud.") from exc
     doc = fitz.open(stream=upload.getvalue(), filetype="pdf")
     text_all = "\n".join(page.get_text("text") for page in doc)
     doc.close()
@@ -151,13 +86,9 @@ def parse_order_pdf(upload):
         for code, qty_text in re.findall(r"\b(\d{4})\s*:\s*([\d,]+)", block):
             qty = _num(qty_text)
             if qty:
-                port = _resolve_port_code(code)
+                port = PORT_CODES.get(code)
                 if not port:
-                    supported = ", ".join(f"{k}={v}" for k, v in PORT_CODES.items())
-                    raise ValueError(
-                        f"Pack {pack['pack_no']}: অজানা LOCN code {code}; "
-                        f"সমর্থিত Port code: {supported}।"
-                    )
+                    raise ValueError(f"Pack {pack['pack_no']}: অজানা LOCN code {code}; Port mapping নিশ্চিত নয়।")
                 locations[port] += qty
         if sum(locations.values()) != total_qty:
             raise ValueError(
@@ -189,148 +120,45 @@ def parse_order_pdf(upload):
     }
 
 
-
-def _find_rule_table_columns(ws):
-    """Detect SIZE, Unit Qty and Blister Qty from varied two-row headers."""
-    size_pattern = re.compile(r"^(?:\d+(?:\.\d+)?|XXS|XS|S|M|L|XL|XXL|\d+XL)$", re.I)
-    scan_rows = min(ws.max_row, 80)
-    scan_cols = min(ws.max_column, 50)
-
-    # Some AU/NZ templates put SIZE on the second header row or use merged
-    # cells. Treat adjacent rows as a single logical header band.
-    for header_row in range(1, scan_rows):
-        candidates = {"size": [], "unit": [], "blister": []}
-        for col in range(1, scan_cols + 1):
-            here = _norm(ws.cell(header_row, col).value)
-            below = _norm(ws.cell(header_row + 1, col).value)
-            combined = here + below
-            if "SIZE" in combined:
-                candidates["size"].append(col)
-            if "UNIT" in combined and "QTY" in combined and "TTL" not in combined:
-                candidates["unit"].append(col)
-            if "BLISTER" in combined and "QTY" in combined and "TTL" not in combined:
-                if "UNITBLISTERPERCTN" not in combined:
-                    candidates["blister"].append(col)
-        if not all(candidates.values()):
-            continue
-
-        size_scores = {}
-        for col in candidates["size"]:
-            score = 0
-            for row in range(header_row + 2, min(ws.max_row, header_row + 35) + 1):
-                value = str(ws.cell(row, col).value or "").strip().replace('"', "").upper().replace(" ", "")
-                if size_pattern.fullmatch(value):
-                    score += 1
-            size_scores[col] = score
-        size_col = max(size_scores, key=size_scores.get)
-        if size_scores[size_col] > 0:
-            return size_col, candidates["unit"][0], candidates["blister"][0], header_row
-
-    # Fallback for formats where labels are split across different header rows.
-    unit_col, blister_col, _ = _find_rule_columns_legacy(ws)
-    size_candidates = []
-    for row in range(1, scan_rows + 1):
-        for col in range(1, scan_cols + 1):
-            combined = _norm(ws.cell(row, col).value)
-            if row < ws.max_row:
-                combined += _norm(ws.cell(row + 1, col).value)
-            if "SIZE" in combined:
-                score = sum(
-                    1 for rr in range(row + 2, min(ws.max_row, row + 35) + 1)
-                    if size_pattern.fullmatch(
-                        str(ws.cell(rr, col).value or "").strip().replace('"', "").upper().replace(" ", "")
-                    )
-                )
-                if score:
-                    size_candidates.append((score, col, row))
-    if unit_col and blister_col and size_candidates:
-        _, size_col, header_row = max(size_candidates)
-        return size_col, unit_col, blister_col, header_row
-    return None, None, None, None
-
-
-def _find_rule_columns_legacy(ws):
-    """Legacy header detection retained as a fallback."""
+def _find_rule_columns(ws):
+    """Detect carton rule columns from adjacent header rows, including Auckland layouts."""
     unit_col = blister_col = carton_qty_col = None
-    scan_to = min(ws.max_row, 100)
-    for col in range(1, ws.max_column + 1):
-        for row in range(1, scan_to + 1):
-            here = _norm(ws.cell(row, col).value)
-            below = _norm(ws.cell(row + 1, col).value) if row < ws.max_row else ""
-            combined = here + below
-            if "TTL" not in combined:
-                if "UNITQTY" in combined or ("UNIT" in here and "QTY" in below):
-                    unit_col = col
-                if ("BLISTERQTY" in combined or "UNITBLISTERPERCTN" in combined
-                    or "BLISTERPERCTN" in combined or "UNITBLISTER" in combined
-                    or ("BLISTER" in here and ("QTY" in below or "PERCTN" in below))):
-                    blister_col = col
+    pairs = [(42, 43)] + [(r, r + 1) for r in range(1, min(ws.max_row, 80)) if r not in (42, 43)]
+    for header_row, sub_row in pairs:
+        found_unit = found_blister = found_carton = None
+        for col in range(1, ws.max_column + 1):
+            upper = _norm(ws.cell(header_row, col).value)
+            lower = _norm(ws.cell(sub_row, col).value) if sub_row <= ws.max_row else ""
+            combined = upper + lower
+            if "TTL" not in combined and "UNIT" in combined and "QTY" in combined:
+                found_unit = col
+            if "TTL" not in combined and "BLISTER" in combined and "QTY" in combined and "UNITBLISTERPERCTN" not in combined:
+                found_blister = col
             if "QTYIN" in combined and "CTN" in combined:
-                carton_qty_col = col
+                found_carton = col
+        if found_unit and found_blister:
+            return found_unit, found_blister, found_carton
+        unit_col = unit_col or found_unit
+        blister_col = blister_col or found_blister
+        carton_qty_col = carton_qty_col or found_carton
     return unit_col, blister_col, carton_qty_col
 
 
-
-def _find_unit_blister_per_ctn_col(ws):
-    """Find the separate Unit blister PER CTN output column."""
-    for col in range(1, ws.max_column + 1):
-        for row in range(1, min(ws.max_row, 90) + 1):
-            here = _norm(ws.cell(row, col).value)
-            below = _norm(ws.cell(row + 1, col).value) if row < ws.max_row else ""
-            if "UNITBLISTERPERCTN" in (here + below):
-                return col
-    return None
-
-
-def _find_rule_columns(ws):
-    """Return output columns from the visible two-level template headers."""
-    unit_col = _header_col(ws, "UNITQTY")
-    blister_col = _header_col(ws, "BLISTERQTY")
-    if not blister_col:
-        # Fallback for legacy/customer wording such as "UNIT BLISTER PER CTN".
-        _, legacy_blister_col, _ = _find_rule_columns_legacy(ws)
-        blister_col = legacy_blister_col
-    qty_in_ctn_col = None
-    for col in range(1, ws.max_column + 1):
-        for row in range(1, min(ws.max_row, 65)):
-            here = _norm(ws.cell(row, col).value)
-            below = _norm(ws.cell(row + 1, col).value)
-            combined = here + below
-            if "QTYIN" in combined and "CTN" in combined and "TTL" not in combined:
-                qty_in_ctn_col = col
-    return unit_col, blister_col, qty_in_ctn_col
-
-
-
 def extract_carton_rules(wb):
-    """Derive maximum full-carton blister capacity per SIZE + Unit Qty across all port sheets."""
     rules = {}
-    size_pattern = re.compile(r"^(?:\d+(?:\.\d+)?|XXS|XS|S|M|L|XL|XXL|\d+XL)$", re.I)
-
     for ws in wb.worksheets:
-        size_col, unit_col, blister_col, header_row = _find_rule_table_columns(ws)
-        if not size_col or not unit_col or not blister_col or not header_row:
+        unit_col, blister_col, _ = _find_rule_columns(ws)
+        if not unit_col or not blister_col:
             continue
-
-        previous_size = ""
-        for row in range(header_row + 2, ws.max_row + 1):
-            if "TOTAL" in str(ws.cell(row, 1).value or "").upper():
-                break
-            raw_size = str(ws.cell(row, size_col).value or "").strip().replace('"', "")
-            normalized_size = raw_size.upper().replace(" ", "")
-            if size_pattern.fullmatch(normalized_size):
-                previous_size = normalized_size
+        for row in range(44, ws.max_row + 1):
+            size = str(ws.cell(row, 10).value or "").strip().replace('"', "")
             unit = _num(ws.cell(row, unit_col).value)
             blister = _num(ws.cell(row, blister_col).value)
-            if previous_size and unit > 0 and blister > 0:
-                key = (previous_size, unit)
+            if size and unit > 0 and blister > 0:
+                key = (size.upper(), unit)
                 rules[key] = max(rules.get(key, 0), blister)
-
     if not rules:
-        raise ValueError(
-            "Format-এর Port Sheet-এ SIZE, Unit Qty ও Blister Qty-এর দুই সারির Header "
-            "অথবা Header-এর নিচে বৈধ carton rule পাওয়া যায়নি।"
-        )
+        raise ValueError("Packing List Format-এর Summary থেকে Size + Unit Qty অনুযায়ী 60/50/40 Carton Rule পাওয়া যায়নি।")
     return rules
 
 
@@ -352,133 +180,16 @@ def _copy_row_style(ws, source_row, target_row):
 
 
 def _header_col(ws, token):
-    """Resolve output columns from the supplied template, including the revised
-    layout where the SIZE sub-label beneath KEY CODE has been removed."""
-    scan_to = min(ws.max_row, 90)
-
-    if token == "SIZE":
-        # The real garment SIZE is a separate column to the RIGHT of KEY CODE.
-        # Do not treat a removed/old sub-label under KEY CODE as the SIZE field.
-        for row in range(1, scan_to + 1):
-            key_col = None
-            for col in range(1, ws.max_column + 1):
-                if _norm(ws.cell(row, col).value) == "KEYCODE":
-                    key_col = col
-                    break
-            if key_col is None:
-                continue
-            for col in range(key_col + 1, ws.max_column + 1):
-                if _norm(ws.cell(row, col).value) == "SIZE":
-                    return col
-
-        # Fallback for templates where KEY CODE is split over two header rows
-        # or the header cells are merged.
-        candidates = []
-        for row in range(1, scan_to + 1):
-            for col in range(1, ws.max_column + 1):
-                if _norm(ws.cell(row, col).value) != "SIZE":
-                    continue
-                key_nearby = any(
-                    "KEYCODE" in _norm(ws.cell(row, c).value)
-                    for c in range(1, col)
-                )
-                candidates.append((0 if key_nearby else 1, row, col))
-        if candidates:
-            return min(candidates)[2]
-        return None
-
     matches = []
     for col in range(1, ws.max_column + 1):
-        for row in range(1, scan_to + 1):
-            here = _norm(ws.cell(row, col).value)
-            below = _norm(ws.cell(row + 1, col).value) if row < ws.max_row else ""
-            combined = here + below
-            if token == "TTLCTN" and here == "TTL" and below == "CTN":
-                matches.append((row, col))
-            elif token == "TTLQTY" and here == "TTL" and below == "QTY":
-                # Port sheets have two TTL QTY headers: the left one is a
-                # summary field; the rightmost one is the per-carton line total.
-                matches.append((row, col))
-            elif token == "BLISTERQTY" and "TTL" not in combined and (
-                (("BLISTER" in combined and "QTY" in combined)
-                 or "BLISTERPERCTN" in combined
-                 or "UNITBLISTER" in combined
-                 or "BLISTERCTN" in combined)
-                and "UNITBLISTERPERCTN" not in combined
-            ):
-                # Use the distinct Blister Qty field; Unit blister PER CTN is separate.
-                matches.append((row, col))
-            elif token == "CORTONMAS" and ("CORTONMAS" in combined or "CARTONMAS" in combined):
-                matches.append((row, col))
-            elif token == "KEYCODE" and (here == "KEYCODE" or ("KEY" in here and "CODE" in below)):
-                matches.append((row, col))
-            elif token == "COLOUR" and "COLOUR" in combined:
-                matches.append((row, col))
-            elif token == "TTLBLISTERQTY" and "TTLBLISTERQTY" in combined:
-                matches.append((row, col))
-            elif token not in ("TTLCTN", "TTLQTY", "CORTONMAS", "KEYCODE", "COLOUR", "SIZE", "TTLBLISTERQTY") and token in combined:
-                matches.append((row, col))
-    if not matches:
-        return None
-    if token == "TTLQTY":
-        # In MELBOURNE / BRISBANE / PERTH, choose P (per-carton TTL QTY),
-        # not G (the top summary TTL QTY). SYDNEY has only one match (N).
-        return max(matches, key=lambda item: item[1])[1]
-    return min(matches, key=lambda item: (item[0], item[1]))[1]
-
-
-
-def _build_carton_measure_lookup(wb):
-    """Read carton measurements from the matching SIZE + Unit Qty + Blister Qty rows."""
-    exact = defaultdict(list)
-    by_size_unit = defaultdict(list)
-    for ws in wb.worksheets:
-        size_col, unit_col, blister_col, header_row = _find_rule_table_columns(ws)
-        dim_col = _header_col(ws, "CORTONMAS")
-        if not size_col or not unit_col or not blister_col or not dim_col:
-            continue
-        previous_size = ""
-        for row in range(header_row + 2, ws.max_row + 1):
-            if "TOTAL" in str(ws.cell(row, 1).value or "").upper():
-                break
-            raw_size = str(ws.cell(row, size_col).value or "").strip().replace('"', "")
-            if raw_size and raw_size != '"':
-                previous_size = raw_size
-            size = previous_size.upper().replace(" ", "")
-            unit = _num(ws.cell(row, unit_col).value)
-            blister = _num(ws.cell(row, blister_col).value)
-            measurement = ws.cell(row, dim_col).value
-            if size and unit > 0 and blister > 0 and isinstance(measurement, str):
-                measurement = measurement.strip()
-                if measurement and not measurement.startswith("="):
-                    exact[(size, unit, blister)].append(measurement)
-                    by_size_unit[(size, unit)].append(measurement)
-
-    def majority(values):
-        if not values:
-            return None
-        counts = defaultdict(int)
-        for value in values:
-            counts[value] += 1
-        highest = max(counts.values())
-        winners = [value for value, count in counts.items() if count == highest]
-        return winners[0] if len(winners) == 1 else None
-
-    return (
-        {key: majority(values) for key, values in exact.items()},
-        {key: majority(values) for key, values in by_size_unit.items()},
-    )
-
-
-def _top_weight_columns(ws):
-    gross_col = net_col = None
-    for col in range(1, ws.max_column + 1):
-        header = _norm(ws.cell(34, col).value)
-        if "GROSSWT" in header:
-            gross_col = col
-        elif "NETWT" in header:
-            net_col = col
-    return gross_col, net_col
+        h42, h43 = _norm(ws.cell(42, col).value), _norm(ws.cell(43, col).value)
+        if token == "TTLCTN" and h42 == "TTL" and h43 == "CTN":
+            matches.append(col)
+        elif token == "TTLQTY" and h42 == "TTL" and h43 == "QTY":
+            matches.append(col)
+        elif token not in ("TTLCTN", "TTLQTY") and token in (h42 + h43):
+            matches.append(col)
+    return matches[-1] if matches else None
 
 def _port_for_sheet(sheet_name):
     n = _norm(sheet_name)
@@ -530,30 +241,7 @@ def _carton_groups(records, port, rules):
     return groups
 
 
-def _set_cell_value(ws, row, col, value, data_start=44):
-    """Write safely: use the anchor for header merges; unmerge only body merges."""
-    cell = ws.cell(row, col)
-    if isinstance(cell, MergedCell):
-        for merged_range in list(ws.merged_cells.ranges):
-            if (merged_range.min_row <= row <= merged_range.max_row
-                    and merged_range.min_col <= col <= merged_range.max_col):
-                if merged_range.min_row < data_start:
-                    # Header/summary merged cells keep their original merge and
-                    # receive values only through the top-left anchor cell.
-                    cell = ws.cell(merged_range.min_row, merged_range.min_col)
-                else:
-                    ws.unmerge_cells(str(merged_range))
-                    cell = ws.cell(row, col)
-                break
-    if isinstance(cell, MergedCell):
-        raise ValueError(
-            f"{ws.title}: merged cell write blocked at {cell.coordinate}; "
-            f"value={value!r}; merge ranges={','.join(str(r) for r in ws.merged_cells.ranges if r.min_row <= row <= r.max_row and r.min_col <= col <= r.max_col)}"
-        )
-    cell.value = value
-
-
-def _write_sheet(ws, port, order, groups, measurement_lookup):
+def _write_sheet(ws, port, order, groups):
     total_row = None
     for row in range(44, ws.max_row + 1):
         if "TOTAL" in str(ws.cell(row, 1).value or "").upper():
@@ -594,159 +282,193 @@ def _write_sheet(ws, port, order, groups, measurement_lookup):
             _copy_row_style(ws, data_start, r)
         total_row += extra
 
-    # Keep any formulas from the Format's first detail row. When Quantity
-    # requires more rows than the sample template, every added row must follow
-    # the same template formula pattern as well as its formatting.
-    formula_templates = {
-        col: ws.cell(data_start, col).value
-        for col in range(1, ws.max_column + 1)
-        if isinstance(ws.cell(data_start, col).value, str)
-        and ws.cell(data_start, col).value.startswith("=")
-    }
-
     for row in range(data_start, total_row):
         for col in range(1, ws.max_column + 1):
             cell = ws.cell(row, col)
             if not isinstance(cell, MergedCell):
                 cell.value = None
 
-    # Restore and translate template formulas into every generated detail row.
-    # This prevents quantity-driven row expansion from silently dropping
-    # calculated fields that are part of the customer's supplied Format.
-    for row in range(data_start, data_start + needed):
-        if row != data_start:
-            _copy_row_style(ws, data_start, row)
-        for col, formula in formula_templates.items():
-            target = ws.cell(row, col)
-            if not isinstance(target, MergedCell):
-                source_coordinate = ws.cell(data_start, col).coordinate
-                target.value = Translator(
-                    formula, origin=source_coordinate
-                ).translate_formula(target.coordinate)
-
-    # Optional output columns: if a template header is not recognized,
-    # leave that field blank and continue generating the Packing List.
     unit_col, blister_col, carton_qty_col = _find_rule_columns(ws)
-    unit_blister_per_ctn_col = _find_unit_blister_per_ctn_col(ws)
+    if not unit_col or not blister_col or not carton_qty_col:
+        raise ValueError(f"{ws.title}: Unit Qty / Blister Qty / Qty in CTN column শনাক্ত করা যায়নি।")
 
-    # Required fields must map correctly; never silently produce a malformed list.
-    colour_col = _header_col(ws, "COLOUR")
-    keycode_col = _header_col(ws, "KEYCODE")
-    size_col = _header_col(ws, "SIZE")
-    if not all((colour_col, keycode_col, size_col, unit_col, blister_col, carton_qty_col)):
-        raise ValueError(
-            f"{ws.title}: Required output columns not detected "
-            f"(Colour={colour_col}, KeyCode={keycode_col}, Size={size_col}, "
-            f"UnitQty={unit_col}, BlisterQty={blister_col}, QtyInCTN={carton_qty_col}). "
-            "ভুল Packing List তৈরি বন্ধ করা হয়েছে।"
-        )
-
-    previous_key_size = None
     for i, group in enumerate(groups):
         row = data_start + i
-        _set_cell_value(ws, row, 1, group["carton_start"])
-        _set_cell_value(ws, row, 2, group["carton_end"])
-        _set_cell_value(ws, row, 3, group["pack_no"])
-        if colour_col:
-            _set_cell_value(ws, row, colour_col, group["colour"])
-
-        current_key_size = (str(group["keycode"]).strip(), str(group["size"]).strip())
-        if current_key_size == previous_key_size:
-            # Template convention: repeated Key Code + Size are shown as ditto marks.
-            if keycode_col:
-                _set_cell_value(ws, row, keycode_col, '"')
-            if size_col:
-                _set_cell_value(ws, row, size_col, '"')
-        else:
-            if keycode_col:
-                _set_cell_value(ws, row, keycode_col, group["keycode"])
-            if size_col:
-                _set_cell_value(ws, row, size_col, group["size"])
-        previous_key_size = current_key_size
-
-        if unit_col:
-            _set_cell_value(ws, row, unit_col, group["unit_qty"])
-        if unit_blister_per_ctn_col:
-            _set_cell_value(ws, row, unit_blister_per_ctn_col, 0)
-        if blister_col:
-            _set_cell_value(ws, row, blister_col, group["blister_qty"])
-        if carton_qty_col:
-            _set_cell_value(ws, row, carton_qty_col, group["qty_per_carton"])
+        ws.cell(row, 1).value = group["carton_start"]
+        ws.cell(row, 2).value = group["carton_end"]
+        ws.cell(row, 3).value = group["pack_no"]
+        ws.cell(row, 7).value = group["colour"]
+        ws.cell(row, 9).value = group["keycode"]
+        ws.cell(row, 10).value = group["size"]
+        ws.cell(row, unit_col).value = group["unit_qty"]
+        ws.cell(row, blister_col).value = group["blister_qty"]
+        ws.cell(row, carton_qty_col).value = group["qty_per_carton"]
 
         ttl_ctn_col = _header_col(ws, "TTLCTN")
         ttl_qty_col = _header_col(ws, "TTLQTY")
         if ttl_ctn_col and ttl_ctn_col not in (unit_col, blister_col, carton_qty_col):
-            _set_cell_value(ws, row, ttl_ctn_col, group["carton_count"])
+            ws.cell(row, ttl_ctn_col).value = group["carton_count"]
         if ttl_qty_col and ttl_qty_col not in (unit_col, blister_col, carton_qty_col):
-            _set_cell_value(ws, row, ttl_qty_col, group["qty_per_carton"] * group["carton_count"])
+            ws.cell(row, ttl_qty_col).value = group["qty_per_carton"] * group["carton_count"]
 
-        ttl_blister_col = _header_col(ws, "TTLBLISTERQTY")
-        if ttl_blister_col and ttl_blister_col not in (unit_col, blister_col, carton_qty_col, ttl_ctn_col, ttl_qty_col):
-            _set_cell_value(ws, row, ttl_blister_col, group["blister_qty"] * group["carton_count"])
-
-        carton_measure_col = _header_col(ws, "CORTONMAS")
-        if carton_measure_col:
-            exact_map, size_map = measurement_lookup
-            key = (group["size"].upper(), group["unit_qty"], group["blister_qty"])
-            fallback_key = (group["size"].upper(), group["unit_qty"])
-            measurement = exact_map.get(key) or size_map.get(fallback_key)
-            _set_cell_value(ws, row, carton_measure_col, measurement)
-
-    # Remove unused blank template rows so the summary has no empty carton lines.
-    surplus = max(0, (total_row - data_start) - needed)
-    if surplus:
-        lower_merges = []
-        for rng in list(ws.merged_cells.ranges):
-            if rng.min_row >= total_row:
-                lower_merges.append((rng.min_col, rng.min_row - surplus, rng.max_col, rng.max_row - surplus))
-                ws.unmerge_cells(str(rng))
-        delete_at = data_start + needed
-        ws.delete_rows(delete_at, surplus)
-        for min_col, min_row, max_col, max_row in lower_merges:
-            ws.merge_cells(start_row=min_row, start_column=min_col,
-                           end_row=max_row, end_column=max_col)
-        total_row -= surplus
-
-    # Colour formatting is optional when the template has no recognizable Colour header.
-    if colour_col:
-        colour_font_candidates = []
-        for sample_row in range(44, min(ws.max_row, 44 + max(needed, 1)) + 1):
-            sample_cell = ws.cell(sample_row, colour_col)
-            if sample_cell.value not in (None, ""):
-                colour_font_candidates.append(copy(sample_cell.font))
-        if not colour_font_candidates:
-            for sample_row in range(44, min(total_row, 60) + 1):
-                sample_cell = ws.cell(sample_row, colour_col)
-                if sample_cell.has_style:
-                    colour_font_candidates.append(copy(sample_cell.font))
-        uniform_colour_font = max(
-            colour_font_candidates,
-            key=lambda f: ((f.sz or 0), bool(f.bold), bool(f.italic))
-        ) if colour_font_candidates else Font(name="Arial", size=11, bold=True)
-
-        # Merge Colour by consecutive Pack No. group, matching the supplied format.
-        row = data_start
-        while row < data_start + needed:
-            end_row = row
-            colour = str(ws.cell(row, colour_col).value or "").strip()
-            pack_no = str(ws.cell(row, 3).value or "").strip()
-            while end_row + 1 < data_start + needed:
-                next_colour = str(ws.cell(end_row + 1, colour_col).value or "").strip()
-                next_pack_no = str(ws.cell(end_row + 1, 3).value or "").strip()
-                if next_colour != colour or next_pack_no != pack_no:
-                    break
-                end_row += 1
-            if end_row > row and colour:
-                ws.merge_cells(start_row=row, start_column=colour_col, end_row=end_row, end_column=colour_col)
-            if colour:
-                ws.cell(row, colour_col).font = copy(uniform_colour_font)
-                ws.cell(row, colour_col).alignment = Alignment(horizontal="center", vertical="center", wrap_text=True)
-            row = end_row + 1
+    # Recreate the format's vertically grouped Colour appearance for consecutive
+    # rows of the same colour, without allowing old sample merges to misalign data.
+    row = data_start
+    while row < data_start + needed:
+        end_row = row
+        colour = str(ws.cell(row, 7).value or "")
+        while end_row + 1 < data_start + needed and str(ws.cell(end_row + 1, 7).value or "") == colour:
+            end_row += 1
+        if end_row > row and colour:
+            ws.merge_cells(start_row=row, start_column=7, end_row=end_row, end_column=7)
+        row = end_row + 1
 
     port_qty = sum(g["qty_per_carton"] * g["carton_count"] for g in groups)
     carton_total = sum(g["carton_count"] for g in groups)
-    # Populate the upper description/order/style/department block on EVERY
-    # port sheet. Some customer templates do not carry working cross-sheet
-    # formulas in Melbourne/Brisbane/Perth, which left those three headers blank.
-    # Keep all other port-specific header, weight, formula and print-layout cells
-    # untouched (especially the fixed G38/I38 fields).
+    ws["A37"] = order.get("description") or ws["A37"].value
+    ws["A38"] = f"ORDER NO.{order['order_no']}"
+    ws["A39"] = f"STYLE NO. {order['style']}"
+    ws["A40"] = f"DEPT NO :{order['department']}"
+    ws["G38"] = port_qty
+    ws["I38"] = carton_total
+
+    for col in range(1, ws.max_column + 1):
+        label = _norm(ws.cell(34, col).value)
+        if "GROSSWT" in label or "NETWT" in label:
+            ws.cell(38, col).value = None
+
+    ws.cell(total_row, 1).value = "TOTAL="
+    total_ctn_col = _header_col(ws, "TTLCTN")
+    total_qty_col = _header_col(ws, "TTLQTY")
+    if total_ctn_col:
+        ws.cell(total_row, total_ctn_col).value = carton_total
+    if total_qty_col and total_qty_col != total_ctn_col:
+        ws.cell(total_row, total_qty_col).value = port_qty
+
+    if ws.print_area and extra:
+        try:
+            area_ref = str(ws.print_area).split("!")[-1].replace("$", "")
+            min_col, min_row, max_col, max_row = range_boundaries(area_ref)
+            ws.print_area = f"{get_column_letter(min_col)}{min_row}:{get_column_letter(max_col)}{max_row + extra}"
+        except Exception:
+            pass
+    return port_qty, carton_total
+
+def generate_packing_list(order_upload, template_upload):
+    order = parse_order_pdf(order_upload)
+    template_bytes = template_upload.getvalue()
+    wb = load_workbook(BytesIO(template_bytes))
+    rules = extract_carton_rules(wb)
+
+    groups_by_port = {}
+    for port in PORT_ALIASES:
+        groups_by_port[port] = _carton_groups(order["records"], port, rules)
+
+    port_totals = {}
+    for ws in wb.worksheets:
+        port = _port_for_sheet(ws.title)
+        if not port:
+            continue
+        port_totals[port] = _write_sheet(ws, port, order, groups_by_port.get(port, []))
+
+    missing = sorted(set(PORT_ALIASES) - set(port_totals))
+    if missing:
+        raise ValueError("Format Excel-এ এই Port Sheet নেই: " + ", ".join(missing))
+
+    generated_total = sum(qty for qty, _ in port_totals.values())
+    if generated_total != order["order_total"]:
+        raise ValueError(
+            f"QC Failed: Order Total {order['order_total']:,}, Packing List Total {generated_total:,}।"
+        )
+
+    if "QC REPORT" in wb.sheetnames:
+        del wb["QC REPORT"]
+    qc = wb.create_sheet("QC REPORT")
+    qc.append(["PACKING LIST AUTOMATION PRO - QC REPORT", ""])
+    qc.append(["Order Number", order["order_no"]])
+    qc.append(["Style Number", order["style"]])
+    qc.append(["Department", order["department"]])
+    qc.append(["Order Total Qty", order["order_total"]])
+    qc.append(["Generated Total Qty", generated_total])
+    qc.append(["Quantity Check", "PASS" if generated_total == order["order_total"] else "FAIL"])
+    qc.append([])
+    qc.append(["Port", "Order Qty", "Generated Qty", "Cartons", "QC"])
+    for port in PORT_ALIASES:
+        expected = sum(r["locations"].get(port, 0) for r in order["records"])
+        actual, cartons = port_totals[port]
+        qc.append([port, expected, actual, cartons, "PASS" if expected == actual else "FAIL"])
+    qc.append([])
+    qc.append(["Pack No.", "Keycode", "Colour", "Size", "Order Qty", "Port Split Qty"])
+    for rec in order["records"]:
+        qc.append([
+            rec["pack_no"], rec["keycode"], rec["colour"], rec["size"],
+            rec["total_qty"], sum(rec["locations"].values())
+        ])
+    for cell in qc[1]:
+        cell.font = Font(bold=True, color="FFFFFF")
+        cell.fill = PatternFill("solid", fgColor="17365D")
+    for cell in qc[9]:
+        cell.font = Font(bold=True, color="FFFFFF")
+        cell.fill = PatternFill("solid", fgColor="1F4E78")
+    for cell in qc[15]:
+        cell.font = Font(bold=True, color="FFFFFF")
+        cell.fill = PatternFill("solid", fgColor="1F4E78")
+    for col, width in {"A": 28, "B": 20, "C": 20, "D": 16, "E": 14, "F": 18}.items():
+        qc.column_dimensions[col].width = width
+    for row in qc.iter_rows():
+        for cell in row:
+            cell.alignment = Alignment(vertical="center", wrap_text=True)
+    qc.freeze_panes = "A10"
+    qc.sheet_view.showGridLines = False
+
+    output = BytesIO()
+    wb.save(output)
+    output.seek(0)
+    return output.getvalue(), order, port_totals, sum(len(v) for v in groups_by_port.values())
+
+
+def render_packing_list_module():
+    st.markdown('<div id="packing-list-automation" class="sm-section-title">📦 Packing List Automation Pro</div>', unsafe_allow_html=True)
+    st.markdown(
+        "Shipping Mark Automation Pro-এর ভেতরে আলাদা Packing List Module। "
+        "এখানে Order Sheet PDF এবং Master Packing List Format (.xlsx) Upload করুন। "
+        "Shipping Mark-এর আগের Generation Logic এই Module পরিবর্তন করবে না।"
+    )
+    left, right = st.columns(2, gap="large")
+    with left:
+        order_file = st.file_uploader(
+            "📄 Order Sheet Upload (PDF)", type=["pdf"], key="pl_order_pdf",
+            help="Kmart Order Sheet PDF Upload করুন।"
+        )
+    with right:
+        template_file = st.file_uploader(
+            "📊 Packing List Format Upload (Excel)", type=["xlsx", "xlsm"], key="pl_template_xlsx",
+            help="Format-টি Excel থেকে .xlsx হিসেবে Save করে Upload করুন; পুরোনো .xls সরাসরি edit করা যাবে না।"
+        )
+    st.caption("Carton Rule: Format-এর Size + Unit Qty অনুযায়ী 60/50/40 Blister-এর সর্বোচ্চ নিয়ম নেওয়া হবে। বাকি Quantity দিয়ে Loose Carton হিসাব হবে।")
+    if st.button("🚀 Packing List তৈরি করুন", type="primary", use_container_width=True, key="generate_packing_list"):
+        if not order_file or not template_file:
+            st.error("Order Sheet PDF এবং Packing List Format—দুইটি ফাইলই Upload করুন।")
+        else:
+            try:
+                with st.spinner("Order Pack, Port Split, Carton ও Loose Carton হিসাব করা হচ্ছে..."):
+                    output, order, port_totals, row_count = generate_packing_list(order_file, template_file)
+                st.success(
+                    f"সফল! Order {order['order_no']} | Style {order['style']} | "
+                    f"মোট {order['order_total']:,} pcs | {row_count}টি Packing List Summary Row তৈরি হয়েছে।"
+                )
+                cols = st.columns(4)
+                for col, (port, (qty, cartons)) in zip(cols, port_totals.items()):
+                    col.metric(port, f"{qty:,} pcs", f"{cartons} cartons")
+                st.download_button(
+                    "⬇️ Packing List Excel Download",
+                    data=output,
+                    file_name=f"{order['order_no']}_{order['style']}_Packing_List.xlsx",
+                    mime="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+                    use_container_width=True,
+                    key="download_packing_list",
+                )
+                st.info("QC REPORT Sheet-এ Order Total, Port-wise Quantity এবং Carton Check দেখুন।")
+            except Exception as exc:
+                st.error(f"Packing List তৈরি হয়নি: {exc}")
+                st.warning("Format-এ সংশ্লিষ্ট Size + Unit Qty-এর নির্ভরযোগ্য 60/50/40 rule না থাকলে Software অনুমান করে Carton তৈরি করবে না।")
