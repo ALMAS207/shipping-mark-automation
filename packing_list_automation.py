@@ -189,7 +189,7 @@ def parse_order_pdf(upload):
 
 def _find_rule_table_columns(ws):
     """Detect the SIZE + Unit Qty + Blister Qty rule columns across split/merged two-row headers."""
-    size_pattern = re.compile(r"^(?:\\d+(?:\\.\\d+)?|XXS|XS|S|M|L|XL|XXL|\\d+XL)$", re.I)
+    size_pattern = re.compile(r"^(?:\d+(?:\.\d+)?|XXS|XS|S|M|L|XL|XXL|\d+XL)$", re.I)
     scan_rows = min(ws.max_row, 80)
     scan_cols = min(ws.max_column, 50)
 
