@@ -354,10 +354,117 @@ def _write_sheet(ws, port, order, groups):
             pass
     return port_qty, carton_total
 
+def _load_template_workbook(template_upload):
+    """Load .xlsx/.xlsm directly; convert legacy .xls while preserving workbook layout and cell formatting."""
+    raw = template_upload.getvalue()
+    filename = str(getattr(template_upload, "name", "")).lower()
+
+    if filename.endswith((".xlsx", ".xlsm")) or raw[:2] == b"PK":
+        return load_workbook(BytesIO(raw), keep_vba=filename.endswith(".xlsm"))
+
+    if not (filename.endswith(".xls") or raw[:8] == b"\xd0\xcf\x11\xe0\xa1\xb1\x1a\xe1"):
+        raise ValueError("Packing List Format .xls, .xlsx অথবা .xlsm হতে হবে।")
+
+    try:
+        import xlrd
+        from openpyxl.styles import Font as XLFont, PatternFill as XLPatternFill
+        from openpyxl.styles import Border as XLBorder, Side as XLSide, Alignment as XLAlignment
+        from openpyxl.worksheet.page import PageMargins
+    except ImportError as exc:
+        raise RuntimeError("পুরোনো .xls Format পড়ার জন্য xlrd প্রয়োজন। requirements.txt-এ xlrd>=2.0.1 যোগ করে Streamlit Reboot দিন।") from exc
+
+    source = xlrd.open_workbook(file_contents=raw, formatting_info=True)
+    target = Workbook()
+    target.remove(target.active)
+
+    def colour(book, index):
+        if index in (None, 0):
+            return None
+        try:
+            rgb = book.colour_map.get(index)
+            if rgb:
+                return "%02X%02X%02X" % tuple(max(0, min(255, int(v))) for v in rgb)
+        except Exception:
+            pass
+        return None
+
+    for sheet_index in range(source.nsheets):
+        src = source.sheet_by_index(sheet_index)
+        dst = target.create_sheet(src.name[:31])
+        for row in range(src.nrows):
+            for col in range(src.ncols):
+                cell = src.cell(row, col)
+                out = dst.cell(row + 1, col + 1)
+                if cell.ctype == xlrd.XL_CELL_DATE:
+                    try:
+                        out.value = xlrd.xldate.xldate_as_datetime(cell.value, source.datemode)
+                    except Exception:
+                        out.value = cell.value
+                elif cell.ctype == xlrd.XL_CELL_BOOLEAN:
+                    out.value = bool(cell.value)
+                elif cell.ctype in (xlrd.XL_CELL_EMPTY, xlrd.XL_CELL_BLANK):
+                    out.value = None
+                else:
+                    out.value = cell.value
+
+                xf = source.xf_list[cell.xf_index]
+                font = source.font_list[xf.font_index]
+                out.font = XLFont(
+                    name=font.name or "Arial", sz=font.height / 20 if font.height else 10,
+                    bold=bool(font.bold), italic=bool(font.italic), underline="single" if font.underline_type else None,
+                    strike=bool(font.struck_out), color=colour(source, font.colour_index),
+                )
+                bg = source.background_list[xf.background.background_index]
+                fg = colour(source, bg.pattern_colour_index)
+                if fg and bg.fill_pattern:
+                    out.fill = XLPatternFill(fill_type="solid", fgColor=fg)
+                borders = source.border_list[xf.border_index]
+                def side(style, colour_index):
+                    names = {0: None, 1: "thin", 2: "medium", 3: "dashed", 4: "dotted", 5: "thick", 6: "double", 7: "hair"}
+                    return XLSide(style=names.get(style), color=colour(source, colour_index))
+                out.border = XLBorder(
+                    left=side(borders.left_line_style, borders.left_colour_index),
+                    right=side(borders.right_line_style, borders.right_colour_index),
+                    top=side(borders.top_line_style, borders.top_colour_index),
+                    bottom=side(borders.bottom_line_style, borders.bottom_colour_index),
+                )
+                align = xf.alignment
+                out.alignment = XLAlignment(
+                    horizontal={0: "general", 1: "left", 2: "center", 3: "right", 4: "fill", 5: "justify", 6: "centerContinuous", 7: "distributed"}.get(align.hor_align, "general"),
+                    vertical={0: "top", 1: "center", 2: "bottom"}.get(align.vert_align, "bottom"),
+                    wrap_text=bool(align.text_wrapped), shrink_to_fit=bool(align.shrink_to_fit),
+                    text_rotation=align.rotation,
+                )
+                fmt = source.format_map[xf.format_key].format_str
+                if fmt:
+                    out.number_format = fmt
+
+        for rlo, rhi, clo, chi in src.merged_cells:
+            dst.merge_cells(start_row=rlo + 1, end_row=rhi, start_column=clo + 1, end_column=chi)
+        for col, info in src.colinfo_map.items():
+            letter = get_column_letter(col + 1)
+            dst.column_dimensions[letter].width = max(0.1, info.width / 256) if info.width else 13
+            dst.column_dimensions[letter].hidden = bool(info.hidden)
+        for row, info in src.rowinfo_map.items():
+            dst.row_dimensions[row + 1].height = info.height / 20 if info.height else None
+            dst.row_dimensions[row + 1].hidden = bool(info.hidden)
+        dst.sheet_view.showGridLines = False
+        try:
+            dst.page_setup.orientation = "landscape" if src.portrait == 0 else "portrait"
+            dst.page_setup.paperSize = str(src.paper_size)
+            dst.page_setup.fitToWidth = 1 if src.fit_width_to_pages else 0
+            dst.page_setup.fitToHeight = 0 if src.fit_height_to_pages == 0 else src.fit_height_to_pages
+            dst.sheet_properties.pageSetUpPr.fitToPage = True
+            dst.page_margins = PageMargins(left=0.25, right=0.25, top=0.5, bottom=0.5, header=0.2, footer=0.2)
+        except Exception:
+            pass
+
+    return target
+
+
 def generate_packing_list(order_upload, template_upload):
     order = parse_order_pdf(order_upload)
-    template_bytes = template_upload.getvalue()
-    wb = load_workbook(BytesIO(template_bytes))
+    wb = _load_template_workbook(template_upload)
     rules = extract_carton_rules(wb)
 
     groups_by_port = {}
@@ -431,7 +538,7 @@ def render_packing_list_module():
     st.markdown('<div id="packing-list-automation" class="sm-section-title">📦 Packing List Automation Pro</div>', unsafe_allow_html=True)
     st.markdown(
         "Shipping Mark Automation Pro-এর ভেতরে আলাদা Packing List Module। "
-        "এখানে Order Sheet PDF এবং Master Packing List Format (.xlsx) Upload করুন। "
+        "এখানে Order Sheet PDF এবং Master Packing List Format (.xls / .xlsx / .xlsm) Upload করুন। "
         "Shipping Mark-এর আগের Generation Logic এই Module পরিবর্তন করবে না।"
     )
     left, right = st.columns(2, gap="large")
@@ -442,8 +549,8 @@ def render_packing_list_module():
         )
     with right:
         template_file = st.file_uploader(
-            "📊 Packing List Format Upload (Excel)", type=["xlsx", "xlsm"], key="pl_template_xlsx",
-            help="Format-টি Excel থেকে .xlsx হিসেবে Save করে Upload করুন; পুরোনো .xls সরাসরি edit করা যাবে না।"
+            "📊 Packing List Format Upload (Excel)", type=["xls", "xlsx", "xlsm"], key="pl_template_xlsx",
+            help="আপনার .xls / .xlsx / .xlsm Packing List Format সরাসরি Upload করুন।"
         )
     st.caption("Carton Rule: Format-এর Size + Unit Qty অনুযায়ী 60/50/40 Blister-এর সর্বোচ্চ নিয়ম নেওয়া হবে। বাকি Quantity দিয়ে Loose Carton হিসাব হবে।")
     if st.button("🚀 Packing List তৈরি করুন", type="primary", use_container_width=True, key="generate_packing_list"):
