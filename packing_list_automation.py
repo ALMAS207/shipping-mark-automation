@@ -174,10 +174,8 @@ def _rule_size(value):
 
 
 def extract_carton_rules(wb):
-    """Read all actual Blister Qty rows from the supplied format, preserving ditto/merged groups."""
-    exact_values = defaultdict(list)
+    """Read Blister Qty by ORDER KEYCODE + SIZE + Unit Qty; colour is deliberately ignored."""
     keycode_values = defaultdict(list)
-    colour_values = defaultdict(list)
     generic_values = defaultdict(list)
 
     for ws in wb.worksheets:
@@ -185,41 +183,32 @@ def extract_carton_rules(wb):
         if not all((size_col, unit_col, blister_col, header_row)):
             continue
 
-        colour_col = keycode_col = None
+        keycode_col = None
         for col in range(1, ws.max_column + 1):
             head = _norm(ws.cell(header_row, col).value) + _norm(ws.cell(header_row + 1, col).value)
-            if "COLOUR" in head or "COLOR" in head:
-                colour_col = col
             if "KEYCODE" in head:
                 keycode_col = col
+                break
 
-        prev_size = prev_unit = prev_colour = prev_keycode = None
+        prev_size = prev_unit = prev_keycode = None
         for row in range(header_row + 2, ws.max_row + 1):
             row_text = " ".join(str(ws.cell(row, col).value or "") for col in range(1, min(ws.max_column, 12) + 1)).upper()
             if re.search(r"\bTOTAL\s*=", row_text):
                 break
 
             raw_size = str(ws.cell(row, size_col).value or "").strip().replace('"', "")
-            raw_size = _rule_size(raw_size)
-            size = raw_size or prev_size
+            size = _rule_size(raw_size) or prev_size
             unit = _num(ws.cell(row, unit_col).value) or prev_unit
-            blister = _num(ws.cell(row, blister_col).value)
-
-            raw_colour = str(ws.cell(row, colour_col).value or "").strip() if colour_col else ""
             raw_keycode = str(ws.cell(row, keycode_col).value or "").strip() if keycode_col else ""
-            if raw_colour in ('"', "''"):
-                raw_colour = ""
             if raw_keycode in ('"', "''"):
                 raw_keycode = ""
-            colour = _norm(raw_colour) or prev_colour
             keycode = re.sub(r"\.0$", "", raw_keycode) or prev_keycode
+            blister = _num(ws.cell(row, blister_col).value)
 
             if size:
                 prev_size = size
             if unit:
                 prev_unit = unit
-            if colour:
-                prev_colour = colour
             if keycode:
                 prev_keycode = keycode
 
@@ -229,37 +218,24 @@ def extract_carton_rules(wb):
             generic_values[(size, unit)].append(blister)
             if keycode:
                 keycode_values[(keycode, size, unit)].append(blister)
-            if colour:
-                colour_values[(colour, size, unit)].append(blister)
-            if keycode and colour:
-                exact_values[(keycode, colour, size, unit)].append(blister)
 
     if not generic_values:
         raise ValueError(
             "আপনার আপলোড করা Packing List Format-এ SIZE, Unit Qty ও Blister Qty-এর নিয়ম শনাক্ত হয়নি।"
         )
 
-    return {
-        "exact": exact_values,
-        "keycode": keycode_values,
-        "colour": colour_values,
-        "generic": generic_values,
-    }
+    return {"keycode": keycode_values, "generic": generic_values}
 
 
 def _resolve_blister_rule(rules, rec, size, unit):
+    # Main rule: take the keycode from the Order Sheet and match it with
+    # Size + Unit Qty in the format. Colour is never part of this lookup.
     keycode = re.sub(r"\.0$", "", str(rec.get("keycode", "")).strip())
-    colour = _norm(rec.get("colour", ""))
+    if keycode:
+        values = rules["keycode"].get((keycode, size, unit), [])
+        return max(values) if values else None
 
-    for mapping, key in (
-        (rules["exact"], (keycode, colour, size, unit)),
-        (rules["keycode"], (keycode, size, unit)),
-        (rules["colour"], (colour, size, unit)),
-    ):
-        values = mapping.get(key, [])
-        if values:
-            return max(values)
-
+    # Only use Size + Unit Qty if the Order Sheet genuinely has no Keycode.
     values = rules["generic"].get((size, unit), [])
     return max(values) if values else None
 
