@@ -600,7 +600,7 @@ def render_packing_list_module():
             "📊 Packing List Format Upload (Excel)", type=["xls", "xlsx", "xlsm"], key="pl_template_xlsx",
             help="আপনার .xls / .xlsx / .xlsm Packing List Format সরাসরি Upload করুন।"
         )
-    st.caption("Carton Rule: Format-এর Size + Unit Qty অনুযায়ী 60/50/40 Blister-এর সর্বোচ্চ নিয়ম নেওয়া হবে। বাকি Quantity দিয়ে Loose Carton হিসাব হবে।")
+    st.caption("Carton Rule: আপনার Upload করা Format-এর প্রতিটি Size + Unit Qty-এর পাশে থাকা Blister Qty অনুসরণ করে Full Carton ও Loose Carton হিসাব হবে।")
     if st.button("🚀 Packing List তৈরি করুন", type="primary", use_container_width=True, key="generate_packing_list"):
         if not order_file or not template_file:
             st.error("Order Sheet PDF এবং Packing List Format—দুইটি ফাইলই Upload করুন।")
@@ -626,4 +626,4 @@ def render_packing_list_module():
                 st.info("QC REPORT Sheet-এ Order Total, Port-wise Quantity এবং Carton Check দেখুন।")
             except Exception as exc:
                 st.error(f"Packing List তৈরি হয়নি: {exc}")
-                st.warning("Format-এ সংশ্লিষ্ট Size + Unit Qty-এর নির্ভরযোগ্য 60/50/40 rule না থাকলে Software অনুমান করে Carton তৈরি করবে না।")
+                st.warning("Format-এ সংশ্লিষ্ট Size + Unit Qty-এর Blister Qty না থাকলে Software অনুমান করে Carton তৈরি করবে না।")
