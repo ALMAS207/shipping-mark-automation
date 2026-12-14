@@ -228,14 +228,15 @@ def extract_carton_rules(wb):
 
 
 def _resolve_blister_rule(rules, rec, size, unit):
-    # Main rule: take the keycode from the Order Sheet and match it with
-    # Size + Unit Qty in the format. Colour is never part of this lookup.
+    # First prefer the Order Sheet keycode + size + unit. Colour is ignored.
     keycode = re.sub(r"\.0$", "", str(rec.get("keycode", "")).strip())
     if keycode:
         values = rules["keycode"].get((keycode, size, unit), [])
-        return max(values) if values else None
+        if values:
+            return max(values)
 
-    # Only use Size + Unit Qty if the Order Sheet genuinely has no Keycode.
+    # If the template does not repeat/store that order keycode, use the
+    # template's own Size + Unit Qty blister rule. Never invent a capacity.
     values = rules["generic"].get((size, unit), [])
     return max(values) if values else None
 
