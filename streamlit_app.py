@@ -333,6 +333,7 @@ with st.sidebar:
     <hr>
     <div class="sm-side-note"><b>Ready to Generate?</b><br>Upload your Packing List and Shipping Mark Format to begin.</div>
     """, unsafe_allow_html=True)
+    st.caption("Deployment build: PL-XLS-FIX-2026-12-14")
 
 DESTINATIONS = {
     "SYDNEY": "AU/SYDNEY",
