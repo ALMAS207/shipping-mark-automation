@@ -21,10 +21,11 @@ from openpyxl.utils.cell import range_boundaries
 from openpyxl.formula.translate import Translator
 
 
-PORT_CODES = {"9251": "SYDNEY", "9324": "MELBOURNE", "9402": "BRISBANE", "9601": "PERTH"}
+PORT_CODES = {"9251": "SYDNEY", "9324": "MELBOURNE", "9402": "BRISBANE", "9601": "PERTH", "9751": "AUCKLAND"}
 PORT_ALIASES = {
     "SYDNEY": ("SYDNEY",), "MELBOURNE": ("MELBOURNE",),
     "BRISBANE": ("BRISBANE",), "PERTH": ("PERTH",),
+    "AUCKLAND": ("AUCKLAND",),
 }
 
 
@@ -759,10 +760,20 @@ def generate_packing_list(order_upload, template_upload, parsed_order=None):
     rules = extract_carton_rules(wb)
 
     measurement_lookup = _build_carton_measure_lookup(wb)
+    # Generate only the destinations actually present in this Order PDF.
+    # This supports NZ orders with AUCKLAND only, and AU orders with any 1–4 ports,
+    # without requiring unrelated destination sheets in the supplied template.
+    active_ports = list(dict.fromkeys(
+        port for rec in order["records"]
+        for port, qty in rec["locations"].items() if qty > 0
+    ))
+    if not active_ports:
+        raise ValueError("Order PDF-এ কোনো বৈধ Destination / Port Quantity পাওয়া যায়নি।")
+
     groups_by_port = {}
-    # One continuous carton serial sequence across all four ports (never reset per port).
+    # Keep one continuous carton serial sequence across the active ports only.
     next_carton_serial = 1
-    for port in PORT_ALIASES:
+    for port in active_ports:
         port_groups = _carton_groups(order["records"], port, rules)
         for group in port_groups:
             span = group["carton_end"] - group["carton_start"] + 1
@@ -774,13 +785,13 @@ def generate_packing_list(order_upload, template_upload, parsed_order=None):
     port_totals = {}
     for ws in wb.worksheets:
         port = _port_for_sheet(ws.title)
-        if not port:
+        if not port or port not in active_ports:
             continue
         port_totals[port] = _write_sheet(ws, port, order, groups_by_port.get(port, []), measurement_lookup)
 
-    missing = sorted(set(PORT_ALIASES) - set(port_totals))
+    missing = sorted(set(active_ports) - set(port_totals))
     if missing:
-        raise ValueError("Format Excel-এ এই Port Sheet নেই: " + ", ".join(missing))
+        raise ValueError("Order PDF-এ থাকা এই Port-এর Sheet Format Excel-এ নেই: " + ", ".join(missing))
 
     generated_total = sum(qty for qty, _ in port_totals.values())
     if generated_total != order["order_total"]:
@@ -800,7 +811,7 @@ def generate_packing_list(order_upload, template_upload, parsed_order=None):
     qc.append(["Quantity Check", "PASS" if generated_total == order["order_total"] else "FAIL"])
     qc.append([])
     qc.append(["Port", "Order Qty", "Generated Qty", "Cartons", "QC"])
-    for port in PORT_ALIASES:
+    for port in active_ports:
         expected = sum(r["locations"].get(port, 0) for r in order["records"])
         actual, cartons = port_totals[port]
         qc.append([port, expected, actual, cartons, "PASS" if expected == actual else "FAIL"])
