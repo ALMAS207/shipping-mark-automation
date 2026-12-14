@@ -21,7 +21,21 @@ from openpyxl.utils.cell import range_boundaries
 from openpyxl.formula.translate import Translator
 
 
-PORT_CODES = {"9251": "SYDNEY", "9324": "MELBOURNE", "9402": "BRISBANE", "9601": "PERTH", "9751": "AUCKLAND"}
+# Destination LOCN codes from AU and NZ Order PDFs.
+# Keep 9751 mapped to AUCKLAND so NZ/Auckland orders generate their own port sheet.
+PORT_CODES = {
+    "9251": "SYDNEY",
+    "9324": "MELBOURNE",
+    "9402": "BRISBANE",
+    "9601": "PERTH",
+    "9751": "AUCKLAND",
+}
+
+
+def _resolve_port_code(code):
+    """Normalize LOCN code text before resolving the destination."""
+    normalized = re.sub(r"\\D", "", str(code or ""))
+    return PORT_CODES.get(normalized)
 PORT_ALIASES = {
     "SYDNEY": ("SYDNEY",), "MELBOURNE": ("MELBOURNE",),
     "BRISBANE": ("BRISBANE",), "PERTH": ("PERTH",),
@@ -134,9 +148,13 @@ def parse_order_pdf(upload):
         for code, qty_text in re.findall(r"\b(\d{4})\s*:\s*([\d,]+)", block):
             qty = _num(qty_text)
             if qty:
-                port = PORT_CODES.get(code)
+                port = _resolve_port_code(code)
                 if not port:
-                    raise ValueError(f"Pack {pack['pack_no']}: অজানা LOCN code {code}; Port mapping নিশ্চিত নয়।")
+                    supported = ", ".join(f"{k}={v}" for k, v in PORT_CODES.items())
+                    raise ValueError(
+                        f"Pack {pack['pack_no']}: অজানা LOCN code {code}; "
+                        f"সমর্থিত Port code: {supported}।"
+                    )
                 locations[port] += qty
         if sum(locations.values()) != total_qty:
             raise ValueError(
