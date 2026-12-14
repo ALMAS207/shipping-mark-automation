@@ -34,7 +34,7 @@ PORT_CODES = {
 
 def _resolve_port_code(code):
     """Normalize LOCN code text before resolving the destination."""
-    normalized = re.sub(r"\\D", "", str(code or ""))
+    normalized = re.sub(r"\D", "", str(code or ""))
     return PORT_CODES.get(normalized)
 PORT_ALIASES = {
     "SYDNEY": ("SYDNEY",), "MELBOURNE": ("MELBOURNE",),
