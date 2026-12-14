@@ -120,45 +120,85 @@ def parse_order_pdf(upload):
     }
 
 
-def _find_rule_columns(ws):
-    """Detect carton rule columns from adjacent header rows, including Auckland layouts."""
-    unit_col = blister_col = carton_qty_col = None
-    pairs = [(42, 43)] + [(r, r + 1) for r in range(1, min(ws.max_row, 80)) if r not in (42, 43)]
-    for header_row, sub_row in pairs:
-        found_unit = found_blister = found_carton = None
+def _find_rule_layout(ws):
+    """Find the actual SIZE / Unit Qty / Blister Qty header band in the supplied format."""
+    candidates = []
+    max_header = min(ws.max_row - 1, 100)
+    for header_row in range(1, max_header + 1):
+        unit_col = blister_col = carton_qty_col = None
+        size_cols = []
         for col in range(1, ws.max_column + 1):
             upper = _norm(ws.cell(header_row, col).value)
-            lower = _norm(ws.cell(sub_row, col).value) if sub_row <= ws.max_row else ""
+            lower = _norm(ws.cell(header_row + 1, col).value)
             combined = upper + lower
-            if "TTL" not in combined and "UNIT" in combined and "QTY" in combined:
-                found_unit = col
-            if "TTL" not in combined and "BLISTER" in combined and "QTY" in combined and "UNITBLISTERPERCTN" not in combined:
-                found_blister = col
+            if "SIZE" in combined:
+                size_cols.append(col)
+            if "UNIT" in combined and "QTY" in combined and "TTL" not in combined:
+                unit_col = col
+            if "BLISTER" in combined and "QTY" in combined and "TTL" not in combined:
+                if "UNITBLISTERPERCTN" not in combined:
+                    blister_col = col
             if "QTYIN" in combined and "CTN" in combined:
-                found_carton = col
-        if found_unit and found_blister:
-            return found_unit, found_blister, found_carton
-        unit_col = unit_col or found_unit
-        blister_col = blister_col or found_blister
-        carton_qty_col = carton_qty_col or found_carton
+                carton_qty_col = col
+
+        if not unit_col or not blister_col or not size_cols:
+            continue
+
+        # Validate the SIZE column against actual size values below the header.
+        for size_col in size_cols:
+            score = 0
+            for row in range(header_row + 2, min(ws.max_row, header_row + 45) + 1):
+                raw = str(ws.cell(row, size_col).value or "").strip().replace('"', "").upper()
+                if re.fullmatch(r"(?:\d{1,2}|XXS|XS|S|M|L|XL|XXL|\d+XL)", raw):
+                    score += 1
+            if score:
+                candidates.append((score, header_row, size_col, unit_col, blister_col, carton_qty_col))
+
+    if not candidates:
+        return None, None, None, None, None
+    _, header_row, size_col, unit_col, blister_col, carton_qty_col = max(candidates)
+    return size_col, unit_col, blister_col, header_row, carton_qty_col
+
+
+def _find_rule_columns(ws):
+    """Compatibility wrapper used by the output writer."""
+    size_col, unit_col, blister_col, header_row, carton_qty_col = _find_rule_layout(ws)
     return unit_col, blister_col, carton_qty_col
 
 
 def extract_carton_rules(wb):
+    """Use Blister Qty values present in the uploaded format; no fixed 60/50/40 assumptions."""
     rules = {}
     for ws in wb.worksheets:
-        unit_col, blister_col, _ = _find_rule_columns(ws)
-        if not unit_col or not blister_col:
+        size_col, unit_col, blister_col, header_row, _ = _find_rule_layout(ws)
+        if not all((size_col, unit_col, blister_col, header_row)):
             continue
-        for row in range(44, ws.max_row + 1):
-            size = str(ws.cell(row, 10).value or "").strip().replace('"', "")
-            unit = _num(ws.cell(row, unit_col).value)
+
+        previous_size = ""
+        previous_unit = 0
+        for row in range(header_row + 2, ws.max_row + 1):
+            row_text = " ".join(str(ws.cell(row, col).value or "") for col in range(1, min(ws.max_column, 12) + 1)).upper()
+            if "TOTAL" in row_text:
+                break
+
+            raw_size = str(ws.cell(row, size_col).value or "").strip().replace('"', "").upper()
+            size = raw_size or previous_size
+            unit = _num(ws.cell(row, unit_col).value) or previous_unit
             blister = _num(ws.cell(row, blister_col).value)
+
+            if size:
+                previous_size = size
+            if unit:
+                previous_unit = unit
             if size and unit > 0 and blister > 0:
-                key = (size.upper(), unit)
+                key = (size, unit)
                 rules[key] = max(rules.get(key, 0), blister)
+
     if not rules:
-        raise ValueError("Packing List Format-এর Summary থেকে Size + Unit Qty অনুযায়ী 60/50/40 Carton Rule পাওয়া যায়নি।")
+        raise ValueError(
+            "আপনার আপলোড করা Packing List Format-এ SIZE, Unit Qty ও Blister Qty-এর নিয়ম শনাক্ত হয়নি। "
+            "Format-এর Summary অংশে এই তিনটি Header ও তার নিচে Blister Qty থাকতে হবে।"
+        )
     return rules
 
 
@@ -211,7 +251,7 @@ def _carton_groups(records, port, rules):
         if not rule:
             raise ValueError(
                 f"Style {rec['style']} / Size {rec['size']} / Unit Qty {unit}: "
-                "আপনার দেওয়া Packing List Format-এ নির্ভরযোগ্য 60/50/40 rule পাওয়া যায়নি।"
+                "আপনার দেওয়া Packing List Format-এ এই Size ও Unit Qty-এর Blister Qty পাওয়া যায়নি।"
             )
         full_carton_qty = rule * unit
         full_count, remainder = divmod(qty, full_carton_qty)
@@ -423,16 +463,19 @@ def _load_template_workbook(template_upload):
                 fill_pattern = getattr(bg, "fill_pattern", 0) if bg is not None else 0
                 if fg and fill_pattern:
                     out.fill = XLPatternFill(fill_type="solid", fgColor=fg)
-                borders = source.border_list[xf.border_index]
+                # xlrd exposes the border on each XF record; Book.border_list
+                # is not available in some xlrd releases.
+                borders = getattr(xf, "border", None)
                 def side(style, colour_index):
                     names = {0: None, 1: "thin", 2: "medium", 3: "dashed", 4: "dotted", 5: "thick", 6: "double", 7: "hair"}
                     return XLSide(style=names.get(style), color=colour(source, colour_index))
-                out.border = XLBorder(
-                    left=side(borders.left_line_style, borders.left_colour_index),
-                    right=side(borders.right_line_style, borders.right_colour_index),
-                    top=side(borders.top_line_style, borders.top_colour_index),
-                    bottom=side(borders.bottom_line_style, borders.bottom_colour_index),
-                )
+                if borders is not None:
+                    out.border = XLBorder(
+                        left=side(getattr(borders, "left_line_style", 0), getattr(borders, "left_colour_index", None)),
+                        right=side(getattr(borders, "right_line_style", 0), getattr(borders, "right_colour_index", None)),
+                        top=side(getattr(borders, "top_line_style", 0), getattr(borders, "top_colour_index", None)),
+                        bottom=side(getattr(borders, "bottom_line_style", 0), getattr(borders, "bottom_colour_index", None)),
+                    )
                 align = xf.alignment
                 out.alignment = XLAlignment(
                     horizontal={0: "general", 1: "left", 2: "center", 3: "right", 4: "fill", 5: "justify", 6: "centerContinuous", 7: "distributed"}.get(align.hor_align, "general"),
