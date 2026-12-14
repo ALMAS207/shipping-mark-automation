@@ -563,20 +563,38 @@ def generate_packing_list(order_upload, template_upload):
     wb = _load_template_workbook(template_upload)
     rules = extract_carton_rules(wb)
 
-    groups_by_port = {}
-    for port in PORT_ALIASES:
-        groups_by_port[port] = _carton_groups(order["records"], port, rules)
+    # Work out which ports actually occur in this Order PDF.
+    active_ports = [
+        port for port in PORT_ALIASES
+        if sum(rec["locations"].get(port, 0) for rec in order["records"]) > 0
+    ]
+    if not active_ports:
+        raise ValueError("Order PDF-এ কোনো স্বীকৃত Port Quantity পাওয়া যায়নি।")
 
-    port_totals = {}
+    groups_by_port = {
+        port: _carton_groups(order["records"], port, rules)
+        for port in active_ports
+    }
+
+    # Every active order port must have a matching template sheet. Unused
+    # ports are optional; e.g. an Auckland-only order needs only AUCKLAND.
+    sheet_by_port = {}
     for ws in wb.worksheets:
         port = _port_for_sheet(ws.title)
-        if not port:
-            continue
-        port_totals[port] = _write_sheet(ws, port, order, groups_by_port.get(port, []))
+        if port and port not in sheet_by_port:
+            sheet_by_port[port] = ws
 
-    missing = sorted(set(PORT_ALIASES) - set(port_totals))
-    if missing:
-        raise ValueError("Format Excel-এ এই Port Sheet নেই: " + ", ".join(missing))
+    missing_active = [port for port in active_ports if port not in sheet_by_port]
+    if missing_active:
+        raise ValueError(
+            "Order PDF-এ থাকা Port-এর Format Sheet পাওয়া যায়নি: "
+            + ", ".join(missing_active)
+        )
+
+    port_totals = {}
+    for port in active_ports:
+        ws = sheet_by_port[port]
+        port_totals[port] = _write_sheet(ws, port, order, groups_by_port[port])
 
     generated_total = sum(qty for qty, _ in port_totals.values())
     if generated_total != order["order_total"]:
@@ -596,8 +614,8 @@ def generate_packing_list(order_upload, template_upload):
     qc.append(["Quantity Check", "PASS" if generated_total == order["order_total"] else "FAIL"])
     qc.append([])
     qc.append(["Port", "Order Qty", "Generated Qty", "Cartons", "QC"])
-    for port in PORT_ALIASES:
-        expected = sum(r["locations"].get(port, 0) for r in order["records"])
+    for port in active_ports:
+        expected = sum(rec["locations"].get(port, 0) for rec in order["records"])
         actual, cartons = port_totals[port]
         qc.append([port, expected, actual, cartons, "PASS" if expected == actual else "FAIL"])
     qc.append([])
@@ -613,16 +631,8 @@ def generate_packing_list(order_upload, template_upload):
     for cell in qc[9]:
         cell.font = Font(bold=True, color="FFFFFF")
         cell.fill = PatternFill("solid", fgColor="1F4E78")
-    for cell in qc[15]:
-        cell.font = Font(bold=True, color="FFFFFF")
-        cell.fill = PatternFill("solid", fgColor="1F4E78")
-    for col, width in {"A": 28, "B": 20, "C": 20, "D": 16, "E": 14, "F": 18}.items():
-        qc.column_dimensions[col].width = width
-    for row in qc.iter_rows():
-        for cell in row:
-            cell.alignment = Alignment(vertical="center", wrap_text=True)
-    qc.freeze_panes = "A10"
-    qc.sheet_view.showGridLines = False
+    for col in range(1, qc.max_column + 1):
+        qc.column_dimensions[get_column_letter(col)].width = 20
 
     output = BytesIO()
     wb.save(output)
