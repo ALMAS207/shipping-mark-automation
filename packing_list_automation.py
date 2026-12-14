@@ -149,7 +149,7 @@ def _find_rule_layout(ws):
             score = 0
             for row in range(header_row + 2, min(ws.max_row, header_row + 45) + 1):
                 raw = str(ws.cell(row, size_col).value or "").strip().replace('"', "").upper()
-                if re.fullmatch(r"(?:\d{1,2}|XXS|XS|S|M|L|XL|XXL|\d+XL)", raw):
+                if re.fullmatch(r"(?:\d{1,2}(?:\.0+)?|XXS|XS|S|M|L|XL|XXL|\d+XL)", raw):
                     score += 1
             if score:
                 candidates.append((score, header_row, size_col, unit_col, blister_col, carton_qty_col))
@@ -182,6 +182,8 @@ def extract_carton_rules(wb):
                 break
 
             raw_size = str(ws.cell(row, size_col).value or "").strip().replace('"', "").upper()
+            if re.fullmatch(r"\d+(?:\.0+)?", raw_size):
+                raw_size = str(int(float(raw_size)))
             size = raw_size or previous_size
             unit = _num(ws.cell(row, unit_col).value) or previous_unit
             blister = _num(ws.cell(row, blister_col).value)
