@@ -414,9 +414,12 @@ def _load_template_workbook(template_upload):
                     bold=bool(font.bold), italic=bool(font.italic), underline="single" if font.underline_type else None,
                     strike=bool(font.struck_out), color=colour(source, font.colour_index),
                 )
-                bg = source.background_list[xf.background.background_index]
-                fg = colour(source, bg.pattern_colour_index)
-                if fg and bg.fill_pattern:
+                # xlrd stores the XF background directly on xf.background;
+                # there is no Book.background_list/background_index attribute.
+                bg = xf.background
+                fg = colour(source, getattr(bg, "pattern_colour_index", None))
+                fill_pattern = getattr(bg, "fill_pattern", 0)
+                if fg and fill_pattern:
                     out.fill = XLPatternFill(fill_type="solid", fgColor=fg)
                 borders = source.border_list[xf.border_index]
                 def side(style, colour_index):
