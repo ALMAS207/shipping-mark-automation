@@ -318,20 +318,20 @@ def _port_for_sheet(sheet_name):
 def _carton_groups(records, port, rules):
     groups = []
     carton_no = 1
+    missing_rules = []
     for rec in records:
         qty = rec["locations"].get(port, 0)
         if qty <= 0:
             continue
         unit = rec["unit_qty"]
         size_key = _rule_size(rec["size"])
-        colour_key = _norm(rec["colour"])
-        keycode_key = re.sub(r"\.0$", "", str(rec["keycode"]).strip())
         rule = _resolve_blister_rule(rules, rec, size_key, unit)
         if not rule:
-            raise ValueError(
-                f"Style {rec['style']} / Size {rec['size']} / Unit Qty {unit}: "
-                "আপনার দেওয়া Packing List Format-এ এই Size ও Unit Qty-এর Blister Qty পাওয়া যায়নি।"
+            missing_rules.append(
+                f"Pack {rec['pack_no']}: Keycode {rec['keycode']} / Colour {rec['colour']} / "
+                f"Size {rec['size']} / Unit Qty {unit}"
             )
+            continue
         full_carton_qty = rule * unit
         full_count, remainder = divmod(qty, full_carton_qty)
         if full_count:
@@ -357,6 +357,13 @@ def _carton_groups(records, port, rules):
                 "qty_per_carton": remainder, "carton_count": 1,
             })
             carton_no += 1
+    if missing_rules:
+        available = sorted({size for size, unit in rules["generic"] if unit > 0}, key=lambda x: (not x.isdigit(), int(x) if x.isdigit() else x))
+        details = "\\n".join(f"• {item}" for item in missing_rules)
+        raise ValueError(
+            "আপলোড করা Format-এ নিচের Size/Keycode/Colour-এর Blister Qty পাওয়া যায়নি:\\n"
+            f"{details}\\nFormat-এ পাওয়া Size: {', '.join(available)}"
+        )
     return groups
 
 
