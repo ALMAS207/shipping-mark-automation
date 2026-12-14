@@ -174,9 +174,11 @@ def _rule_size(value):
 
 
 def extract_carton_rules(wb):
-    """Read actual Blister Qty per Keycode + Colour + Size + Unit Qty from the uploaded format."""
+    """Read actual Blister Qty per Keycode/Colour/Size/Unit; tolerate ditto marks and merged cells."""
     exact_rules = {}
-    generic_values = defaultdict(set)
+    keycode_rules = {}
+    colour_rules = {}
+    generic_values = defaultdict(list)
 
     for ws in wb.worksheets:
         size_col, unit_col, blister_col, header_row, _ = _find_rule_layout(ws)
@@ -197,7 +199,8 @@ def extract_carton_rules(wb):
             if re.search(r"\bTOTAL\s*=", row_text):
                 break
 
-            size = _rule_size(ws.cell(row, size_col).value) or previous_size
+            raw_size = str(ws.cell(row, size_col).value or "").strip().replace('"', "").upper()
+            size = _rule_size(raw_size) or previous_size
             unit = _num(ws.cell(row, unit_col).value) or previous_unit
             blister = _num(ws.cell(row, blister_col).value)
 
@@ -222,22 +225,57 @@ def extract_carton_rules(wb):
             if not (size and unit > 0 and blister > 0):
                 continue
 
-            generic_values[(size, unit)].add(blister)
+            generic_values[(size, unit)].append(blister)
+            if keycode:
+                keycode_rules[(keycode, size, unit)] = blister
+            if colour:
+                colour_rules[(colour, size, unit)] = blister
             if keycode and colour:
-                exact_key = (keycode, colour, size, unit)
-                exact_rules[exact_key] = blister
+                exact_rules[(keycode, colour, size, unit)] = blister
 
-    # A size/unit-only fallback is safe only when the format gives one unique blister value.
-    rules = dict(exact_rules)
-    for key, values in generic_values.items():
-        if len(values) == 1:
-            rules[key] = next(iter(values))
-
-    if not exact_rules and not generic_values:
+    if not generic_values:
         raise ValueError(
             "আপনার আপলোড করা Packing List Format-এ SIZE, Unit Qty ও Blister Qty-এর নিয়ম শনাক্ত হয়নি।"
         )
-    return rules
+
+    # Keep every real value; selection happens by the strongest matching identity.
+    return {
+        "exact": exact_rules,
+        "keycode": keycode_rules,
+        "colour": colour_rules,
+        "generic": generic_values,
+    }
+
+
+def _resolve_blister_rule(rules, rec, size, unit):
+    keycode = re.sub(r"\.0$", "", str(rec.get("keycode", "")).strip())
+    colour = _norm(rec.get("colour", ""))
+    exact = rules["exact"].get((keycode, colour, size, unit))
+    if exact:
+        return exact
+
+    by_keycode = rules["keycode"].get((keycode, size, unit))
+    if by_keycode:
+        return by_keycode
+
+    by_colour = rules["colour"].get((colour, size, unit))
+    if by_colour:
+        return by_colour
+
+    values = rules["generic"].get((size, unit), [])
+    if not values:
+        return None
+
+    # Use the most frequent value in the uploaded format. If equally common,
+    # do not guess: stop and ask for a clearer rule.
+    counts = defaultdict(int)
+    for value in values:
+        counts[value] += 1
+    best_count = max(counts.values())
+    winners = [value for value, count in counts.items() if count == best_count]
+    if len(winners) != 1:
+        return None
+    return winners[0]
 
 
 def _copy_row_style(ws, source_row, target_row):
@@ -288,9 +326,7 @@ def _carton_groups(records, port, rules):
         size_key = _rule_size(rec["size"])
         colour_key = _norm(rec["colour"])
         keycode_key = re.sub(r"\.0$", "", str(rec["keycode"]).strip())
-        rule = rules.get((keycode_key, colour_key, size_key, unit))
-        if not rule:
-            rule = rules.get((size_key, unit))
+        rule = _resolve_blister_rule(rules, rec, size_key, unit)
         if not rule:
             raise ValueError(
                 f"Style {rec['style']} / Size {rec['size']} / Unit Qty {unit}: "
