@@ -166,40 +166,76 @@ def _find_rule_columns(ws):
     return unit_col, blister_col, carton_qty_col
 
 
+def _rule_size(value):
+    raw = str(value or "").strip().replace('"', "").upper()
+    if re.fullmatch(r"\d+(?:\.0+)?", raw):
+        return str(int(float(raw)))
+    return raw
+
+
 def extract_carton_rules(wb):
-    """Use Blister Qty values present in the uploaded format; no fixed 60/50/40 assumptions."""
-    rules = {}
+    """Read actual Blister Qty per Keycode + Colour + Size + Unit Qty from the uploaded format."""
+    exact_rules = {}
+    generic_values = defaultdict(set)
+
     for ws in wb.worksheets:
         size_col, unit_col, blister_col, header_row, _ = _find_rule_layout(ws)
         if not all((size_col, unit_col, blister_col, header_row)):
             continue
 
-        previous_size = ""
-        previous_unit = 0
+        colour_col = keycode_col = None
+        for col in range(1, ws.max_column + 1):
+            head = _norm(ws.cell(header_row, col).value) + _norm(ws.cell(header_row + 1, col).value)
+            if "COLOUR" in head or "COLOR" in head:
+                colour_col = col
+            if "KEYCODE" in head:
+                keycode_col = col
+
+        previous_size = previous_unit = previous_colour = previous_keycode = None
         for row in range(header_row + 2, ws.max_row + 1):
             row_text = " ".join(str(ws.cell(row, col).value or "") for col in range(1, min(ws.max_column, 12) + 1)).upper()
-            if "TOTAL" in row_text:
+            if re.search(r"\bTOTAL\s*=", row_text):
                 break
 
-            raw_size = str(ws.cell(row, size_col).value or "").strip().replace('"', "").upper()
-            if re.fullmatch(r"\d+(?:\.0+)?", raw_size):
-                raw_size = str(int(float(raw_size)))
-            size = raw_size or previous_size
+            size = _rule_size(ws.cell(row, size_col).value) or previous_size
             unit = _num(ws.cell(row, unit_col).value) or previous_unit
             blister = _num(ws.cell(row, blister_col).value)
+
+            colour_raw = str(ws.cell(row, colour_col).value or "").strip() if colour_col else ""
+            keycode_raw = str(ws.cell(row, keycode_col).value or "").strip() if keycode_col else ""
+            if colour_raw in ('"', "''"):
+                colour_raw = ""
+            if keycode_raw in ('"', "''"):
+                keycode_raw = ""
+            colour = _norm(colour_raw) or previous_colour
+            keycode = re.sub(r"\.0$", "", keycode_raw) or previous_keycode
 
             if size:
                 previous_size = size
             if unit:
                 previous_unit = unit
-            if size and unit > 0 and blister > 0:
-                key = (size, unit)
-                rules[key] = max(rules.get(key, 0), blister)
+            if colour:
+                previous_colour = colour
+            if keycode:
+                previous_keycode = keycode
 
-    if not rules:
+            if not (size and unit > 0 and blister > 0):
+                continue
+
+            generic_values[(size, unit)].add(blister)
+            if keycode and colour:
+                exact_key = (keycode, colour, size, unit)
+                exact_rules[exact_key] = blister
+
+    # A size/unit-only fallback is safe only when the format gives one unique blister value.
+    rules = dict(exact_rules)
+    for key, values in generic_values.items():
+        if len(values) == 1:
+            rules[key] = next(iter(values))
+
+    if not exact_rules and not generic_values:
         raise ValueError(
-            "আপনার আপলোড করা Packing List Format-এ SIZE, Unit Qty ও Blister Qty-এর নিয়ম শনাক্ত হয়নি। "
-            "Format-এর Summary অংশে এই তিনটি Header ও তার নিচে Blister Qty থাকতে হবে।"
+            "আপনার আপলোড করা Packing List Format-এ SIZE, Unit Qty ও Blister Qty-এর নিয়ম শনাক্ত হয়নি।"
         )
     return rules
 
@@ -249,7 +285,12 @@ def _carton_groups(records, port, rules):
         if qty <= 0:
             continue
         unit = rec["unit_qty"]
-        rule = rules.get((rec["size"].upper(), unit))
+        size_key = _rule_size(rec["size"])
+        colour_key = _norm(rec["colour"])
+        keycode_key = re.sub(r"\.0$", "", str(rec["keycode"]).strip())
+        rule = rules.get((keycode_key, colour_key, size_key, unit))
+        if not rule:
+            rule = rules.get((size_key, unit))
         if not rule:
             raise ValueError(
                 f"Style {rec['style']} / Size {rec['size']} / Unit Qty {unit}: "
