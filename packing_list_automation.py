@@ -5,7 +5,6 @@ from pathlib import Path
 from collections import defaultdict
 
 import streamlit as st
-import fitz
 from openpyxl import load_workbook, Workbook
 from openpyxl.styles import Font, PatternFill, Alignment
 from openpyxl.utils import get_column_letter
@@ -13,10 +12,10 @@ from openpyxl.cell.cell import MergedCell
 from openpyxl.utils.cell import range_boundaries
 
 
-PORT_CODES = {"9251": "SYDNEY", "9324": "MELBOURNE", "9402": "BRISBANE", "9601": "PERTH"}
+PORT_CODES = {"9251": "SYDNEY", "9324": "MELBOURNE", "9402": "BRISBANE", "9601": "PERTH", "9751": "AUCKLAND"}
 PORT_ALIASES = {
     "SYDNEY": ("SYDNEY",), "MELBOURNE": ("MELBOURNE",),
-    "BRISBANE": ("BRISBANE",), "PERTH": ("PERTH",),
+    "BRISBANE": ("BRISBANE",), "PERTH": ("PERTH",), "AUCKLAND": ("AUCKLAND",),
 }
 
 
@@ -32,6 +31,10 @@ def _num(value):
 
 
 def parse_order_pdf(upload):
+    try:
+        import fitz
+    except ImportError as exc:
+        raise RuntimeError("PDF পড়ার জন্য PyMuPDF ইনস্টল হয়নি। requirements.txt-এ PyMuPDF>=1.24 আছে; Streamlit Cloud-এর Reboot দিয়ে dependency install করুন।") from exc
     doc = fitz.open(stream=upload.getvalue(), filetype="pdf")
     text_all = "\n".join(page.get_text("text") for page in doc)
     doc.close()
