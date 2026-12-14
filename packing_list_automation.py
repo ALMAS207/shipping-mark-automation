@@ -202,7 +202,7 @@ def _find_rule_table_columns(ws):
             below = _norm(ws.cell(header_row + 1, col).value)
             combined = here + below
 
-            if "SIZE" in combined and "KEYCODE" not in combined:
+            if "SIZE" in combined:
                 candidates["size"].append(col)
             if "UNIT" in combined and "QTY" in combined and "TTL" not in combined:
                 candidates["unit"].append(col)
@@ -242,7 +242,7 @@ def _find_rule_table_columns(ws):
             combined = _norm(ws.cell(row, col).value) + (
                 _norm(ws.cell(row + 1, col).value) if row < ws.max_row else ""
             )
-            if "SIZE" in combined and "KEYCODE" not in combined:
+            if "SIZE" in combined:
                 score = sum(
                     1 for rr in range(row + 2, min(ws.max_row, row + 35) + 1)
                     if size_pattern.fullmatch(
@@ -758,34 +758,3 @@ def _write_sheet(ws, port, order, groups, measurement_lookup):
     # formulas in Melbourne/Brisbane/Perth, which left those three headers blank.
     # Keep all other port-specific header, weight, formula and print-layout cells
     # untouched (especially the fixed G38/I38 fields).
-    _set_cell_value(ws, 37, 1, order.get("description") or ws["A37"].value, data_start)
-    _set_cell_value(ws, 38, 1, f"ORDER NO.{order['order_no']}", data_start)
-    _set_cell_value(ws, 39, 1, f"STYLE NO. {order['style']}", data_start)
-    _set_cell_value(ws, 40, 1, f"DEPT NO :{order['department']}", data_start)
-
-    # Keep template gross/net weight formulas and update their total-row references.
-    gross_col, net_col = _top_weight_columns(ws)
-    total_ctn_col = _header_col(ws, "TTLCTN")
-    if total_ctn_col:
-        for weight_col in (gross_col, net_col):
-            if not weight_col:
-                continue
-            old_formula = ws.cell(38, weight_col).value
-            if isinstance(old_formula, str) and old_formula.startswith("="):
-                multiplier = re.search(r"\*\s*([0-9]+(?:\.[0-9]+)?)", old_formula)
-                if multiplier:
-                    _set_cell_value(ws, 38, weight_col, f"=+{get_column_letter(total_ctn_col)}{total_row}*{multiplier.group(1)}", data_start)
-
-    _set_cell_value(ws, total_row, 1, "TOTAL=", data_start)
-    total_ctn_col = _header_col(ws, "TTLCTN")
-    total_qty_col = _header_col(ws, "TTLQTY")
-    if total_ctn_col:
-        _set_cell_value(ws, total_row, total_ctn_col, carton_total, data_start)
-    if total_qty_col and total_qty_col != total_ctn_col:
-        _set_cell_value(ws, total_row, total_qty_col, port_qty, data_start)
-    ttl_blister_col = _header_col(ws, "TTLBLISTERQTY")
-    if ttl_blister_col:
-        _set_cell_value(ws, total_row, ttl_blister_col, sum(g["blister_qty"] * g["carton_count"] for g in groups), data_start)
-    carton_measure_col = _header_col(ws, "CORTONMAS")
-    if carton_measure_col:
-        _set_cell_value(ws, total_row, carton_measure_col, None, data_start)
