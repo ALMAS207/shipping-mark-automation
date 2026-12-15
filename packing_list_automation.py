@@ -458,9 +458,13 @@ def _write_sheet(ws, port, order, groups):
 
     # Existing templates merge repeated Colour cells vertically. Unmerge only
     # the old sample data area so each newly generated row can carry its own data.
+    # Unmerge EVERY range that intersects the generated detail-body rows.
+    # Some supplied templates have merges that begin in the header or extend
+    # to the TOTAL boundary; checking only fully-contained merges leaves
+    # read-only MergedCell objects inside the data area.
     body_merges = [
         str(rng) for rng in list(ws.merged_cells.ranges)
-        if rng.min_row >= data_start and rng.max_row < total_row
+        if rng.max_row >= data_start and rng.min_row < total_row
     ]
     for merge_ref in body_merges:
         ws.unmerge_cells(merge_ref)
@@ -550,8 +554,10 @@ def _write_sheet(ws, port, order, groups):
     previous_keycode = previous_size = previous_colour = None
     for i, group in enumerate(groups):
         row = data_start + i
+        # Detail-body merges were removed above, so both carton range
+        # endpoints now target writable cells even if the header is merged.
         ws.cell(row, ctn_no_col).value = group["carton_start"]
-        if ctn_end_col <= ws.max_column and ctn_end_col not in (
+        if ctn_end_col != ctn_no_col and ctn_end_col <= ws.max_column and ctn_end_col not in (
             pack_no_col, colour_col, keycode_col, size_col, unit_col,
             unit_blister_col, blister_col, carton_qty_col, ttl_ctn_col,
             ttl_qty_col, ttl_blister_col, carton_mas_col
