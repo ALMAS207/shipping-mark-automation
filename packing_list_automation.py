@@ -687,20 +687,24 @@ def _write_sheet(ws, port, order, groups):
         previous_size = group["size"]
         previous_colour = group["colour"]
 
-    # Merge Colour cells separately for each Size. A colour block must
-    # never span across different sizes, even when the colour is identical.
-    # Repeated rows for the same colour + size share one vertically merged cell.
+    # Merge one Colour cell for each consecutive Colour + Size group.
+    # Compare the original group records, not worksheet cells: repeated Size
+    # values are intentionally printed as quotation marks in the template.
     row = data_start
-    while row < data_start + needed:
-        end_row = row
-        colour = str(ws.cell(row, colour_col).value or "").strip()
-        size_value = _rule_size(ws.cell(row, size_col).value)
-        while end_row + 1 < data_start + needed:
-            next_colour = str(ws.cell(end_row + 1, colour_col).value or "").strip()
-            next_size = _rule_size(ws.cell(end_row + 1, size_col).value)
+    group_index = 0
+    while group_index < needed:
+        end_index = group_index
+        colour = str(groups[group_index].get("colour", "")).strip()
+        size_value = _rule_size(groups[group_index].get("size", ""))
+        while end_index + 1 < needed:
+            next_group = groups[end_index + 1]
+            next_colour = str(next_group.get("colour", "")).strip()
+            next_size = _rule_size(next_group.get("size", ""))
             if next_colour.upper() != colour.upper() or next_size != size_value:
                 break
-            end_row += 1
+            end_index += 1
+        end_row = data_start + end_index
+        row = data_start + group_index
         if end_row > row and colour:
             ws.merge_cells(start_row=row, start_column=colour_col, end_row=end_row, end_column=colour_col)
         if colour:
@@ -730,7 +734,7 @@ def _write_sheet(ws, port, order, groups):
                 horizontal="center", vertical="center",
                 wrap_text=True,
             )
-        row = end_row + 1
+        group_index = end_index + 1
 
     port_qty = sum(g["qty_per_carton"] * g["carton_count"] for g in groups)
     carton_total = sum(g["carton_count"] for g in groups)
