@@ -120,39 +120,70 @@ def parse_order_pdf(upload):
     }
 
 
-def _find_rule_layout(ws):
-    """Find the actual SIZE / Unit Qty / Blister Qty header band in the supplied format."""
-    candidates = []
-    max_header = min(ws.max_row - 1, 100)
-    for header_row in range(1, max_header + 1):
-        unit_col = blister_col = carton_qty_col = None
-        size_cols = []
-        for col in range(1, ws.max_column + 1):
-            upper = _norm(ws.cell(header_row, col).value)
-            lower = _norm(ws.cell(header_row + 1, col).value)
-            combined = upper + lower
-            if "SIZE" in combined:
-                size_cols.append(col)
-            if "UNIT" in combined and "QTY" in combined and "TTL" not in combined:
-                unit_col = col
-            if "BLISTER" in combined and "QTY" in combined and "TTL" not in combined:
-                if "UNITBLISTERPERCTN" not in combined:
-                    blister_col = col
-            if "QTYIN" in combined and "CTN" in combined:
-                carton_qty_col = col
+def _header_token(value):
+    return _norm(value)
 
-        if not unit_col or not blister_col or not size_cols:
+
+def _is_unit_qty_header(value):
+    # Match the actual template heading, not arbitrary columns containing "unit".
+    return _header_token(value) == "UNITQTY"
+
+
+def _is_blister_qty_header(value):
+    return _header_token(value) == "BLISTERQTY"
+
+
+def _is_carton_qty_header(value):
+    # Exact normalized forms of "Qty in CTN" / "Qty CTN".
+    return _header_token(value) in ("QTYINCTN", "QTYCTN")
+
+
+def _find_rule_layout(ws):
+    """
+    Locate the actual template columns by their printed headings:
+    SIZE, Unit Qty, Blister Qty and Qty in CTN.
+    Supports single-row and two-row/merged headers. No fixed column letters.
+    """
+    candidates = []
+    max_header = min(ws.max_row - 1, 120)
+    for header_row in range(1, max_header + 1):
+        found = {"size": [], "unit": [], "blister": [], "carton": []}
+        for col in range(1, ws.max_column + 1):
+            parts = [
+                _header_token(ws.cell(header_row, col).value),
+                _header_token(ws.cell(header_row + 1, col).value),
+            ]
+            # A merged header may be stored only in its top-left cell. Match
+            # either individual row or the joined two-row label.
+            tokens = set(parts)
+            tokens.add("".join(parts))
+            if "SIZE" in tokens:
+                found["size"].append(col)
+            if any(_is_unit_qty_header(t) for t in tokens):
+                found["unit"].append(col)
+            if any(_is_blister_qty_header(t) for t in tokens):
+                found["blister"].append(col)
+            if any(_is_carton_qty_header(t) for t in tokens):
+                found["carton"].append(col)
+
+        # The rule table needs SIZE + Unit Qty + Blister Qty only.
+        # Qty in CTN is an output column and may be in a separate header block.
+        if not (found["size"] and found["unit"] and found["blister"]):
             continue
 
-        # Validate the SIZE column against actual size values below the header.
-        for size_col in size_cols:
+        # Prefer the SIZE column that actually contains size values below the header.
+        for size_col in found["size"]:
             score = 0
-            for row in range(header_row + 2, min(ws.max_row, header_row + 45) + 1):
+            for row in range(header_row + 1, min(ws.max_row, header_row + 50) + 1):
                 raw = str(ws.cell(row, size_col).value or "").strip().replace('"', "").upper()
-                if re.fullmatch(r"(?:\d{1,2}(?:\.0+)?|XXS|XS|S|M|L|XL|XXL|\d+XL)", raw):
+                if re.fullmatch(r"(?:\d{1,2}(?:\.0+)?|XXXS|XXS|2XS|XS|S|M|L|XL|XXL|XXXL|\d+XL)", raw):
                     score += 1
             if score:
-                candidates.append((score, header_row, size_col, unit_col, blister_col, carton_qty_col))
+                candidates.append((
+                    score, header_row, size_col,
+                    found["unit"][0], found["blister"][0],
+                    found["carton"][0] if found["carton"] else None
+                ))
 
     if not candidates:
         return None, None, None, None, None
@@ -164,6 +195,38 @@ def _find_rule_columns(ws):
     """Compatibility wrapper used by the output writer."""
     size_col, unit_col, blister_col, header_row, carton_qty_col = _find_rule_layout(ws)
     return unit_col, blister_col, carton_qty_col
+
+def _find_output_rule_columns(ws, data_start=44):
+    """
+    Locate output columns by their actual headings, independently of SIZE.
+    Search up to three header rows (including merged/split headings), and
+    prefer the complete set closest to the output data block.
+    No fixed column letters or assumed header row.
+    """
+    max_row = min(ws.max_row, max(data_start + 2, 80))
+    candidates = []
+    for header_row in range(1, max_row + 1):
+        found = {"unit": [], "blister": [], "carton": []}
+        for col in range(1, ws.max_column + 1):
+            tokens = []
+            for row in range(header_row, min(header_row + 3, max_row + 1)):
+                tokens.append(_header_token(ws.cell(row, col).value))
+            joined = "".join(tokens)
+            variants = set(tokens + [joined])
+            if any(_is_unit_qty_header(t) for t in variants):
+                found["unit"].append(col)
+            if any(_is_blister_qty_header(t) for t in variants):
+                found["blister"].append(col)
+            if any(_is_carton_qty_header(t) for t in variants):
+                found["carton"].append(col)
+        if found["unit"] and found["blister"] and found["carton"]:
+            distance = abs((header_row + 1) - data_start)
+            candidates.append((distance, header_row,
+                               found["unit"][0], found["blister"][0], found["carton"][0]))
+    if not candidates:
+        return None, None, None
+    _, _, unit_col, blister_col, carton_col = min(candidates)
+    return unit_col, blister_col, carton_col
 
 
 def _rule_size(value):
@@ -397,9 +460,19 @@ def _write_sheet(ws, port, order, groups):
             if not isinstance(cell, MergedCell):
                 cell.value = None
 
-    unit_col, blister_col, carton_qty_col = _find_rule_columns(ws)
+    unit_col, blister_col, carton_qty_col = _find_output_rule_columns(ws, data_start)
     if not unit_col or not blister_col or not carton_qty_col:
-        raise ValueError(f"{ws.title}: Unit Qty / Blister Qty / Qty in CTN column শনাক্ত করা যায়নি।")
+        missing = []
+        if not unit_col:
+            missing.append("Unit Qty")
+        if not blister_col:
+            missing.append("Blister Qty")
+        if not carton_qty_col:
+            missing.append("Qty in CTN")
+        raise ValueError(
+            f"{ws.title}: Format-এর Header থেকে {', '.join(missing)} কলাম পাওয়া যায়নি। "
+            "Header-এর লেখা ও অবস্থান পরীক্ষা করুন।"
+        )
 
     for i, group in enumerate(groups):
         row = data_start + i
