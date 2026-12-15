@@ -631,9 +631,21 @@ def _write_sheet(ws, port, order, groups):
     port_qty = sum(g["qty_per_carton"] * g["carton_count"] for g in groups)
     carton_total = sum(g["carton_count"] for g in groups)
 
+    # Safe merged-cell access: always redirect a coordinate inside a
+    # merged range to its writable top-left anchor cell.
+    def _merged_anchor(row_idx, col_idx):
+        for merged in ws.merged_cells.ranges:
+            if (merged.min_row <= row_idx <= merged.max_row
+                    and merged.min_col <= col_idx <= merged.max_col):
+                return merged.min_row, merged.min_col
+        return row_idx, col_idx
+
+    def _safe_set_value(row_idx, col_idx, value):
+        anchor_row, anchor_col = _merged_anchor(row_idx, col_idx)
+        ws.cell(anchor_row, anchor_col).value = value
+
     # Update summary values by locating their labels above the detail table.
-    # The target cell is determined from the label's merged range, not a
-    # hard-coded row or column address.
+    # Neither the label nor its value cell uses a fixed row/column address.
     def _set_summary_value(label_aliases, value):
         aliases_norm = tuple(_norm_header(x) for x in label_aliases)
         for rr in range(1, header_row + 1):
@@ -641,13 +653,18 @@ def _write_sheet(ws, port, order, groups):
                 label = _norm_header(ws.cell(rr, cc).value)
                 if label and any(alias in label for alias in aliases_norm):
                     right_col = cc + 1
+                    label_row, label_col = _merged_anchor(rr, cc)
                     for merged in ws.merged_cells.ranges:
                         if merged.min_row <= rr <= merged.max_row and merged.min_col <= cc <= merged.max_col:
                             right_col = merged.max_col + 1
                             break
                     if right_col <= ws.max_column:
-                        ws.cell(rr, right_col).value = value
-                        return True
+                        target_row, target_col = _merged_anchor(label_row, right_col)
+                        # Do not overwrite another labelled header if the
+                        # neighbouring cell is part of a merged title block.
+                        if target_col > label_col:
+                            _safe_set_value(target_row, target_col, value)
+                            return True
         return False
 
     _set_summary_value(("DESCRIPTION OF GOODS", "DESCRIPTION"), order.get("description"))
@@ -662,11 +679,11 @@ def _write_sheet(ws, port, order, groups):
         for cc in range(1, ws.max_column + 1):
             label = _norm_header(ws.cell(rr, cc).value)
             if ("GROSSWT" in label or "NETWT" in label) and rr + 1 <= ws.max_row:
-                ws.cell(rr + 1, cc).value = None
+                _safe_set_value(rr + 1, cc, None)
 
-    ws.cell(total_row, ctn_no_col).value = "TOTAL="
-    ws.cell(total_row, ttl_ctn_col).value = carton_total
-    ws.cell(total_row, ttl_qty_col).value = port_qty
+    _safe_set_value(total_row, ctn_no_col, "TOTAL=")
+    _safe_set_value(total_row, ttl_ctn_col, carton_total)
+    _safe_set_value(total_row, ttl_qty_col, port_qty)
 
     if ws.print_area and (extra or surplus):
         try:
