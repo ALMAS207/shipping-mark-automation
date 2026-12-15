@@ -198,36 +198,35 @@ def _find_rule_columns(ws):
 
 def _find_output_rule_columns(ws, data_start=44):
     """
-    Locate output columns by their actual headings, independently of SIZE.
-    Search up to three header rows (including merged/split headings), and
-    prefer the complete set closest to the output data block.
+    Locate Unit Qty, Blister Qty and Qty in CTN from the real output header.
+    Supports one-line labels and two-line labels such as 'Qty in' + 'CTN'.
+    Only header rows are combined; the first data row is never included.
     No fixed column letters or assumed header row.
     """
     max_row = min(ws.max_row, max(data_start + 2, 80))
     candidates = []
-    for header_row in range(1, max_row + 1):
+    for header_row in range(1, max_row):
         found = {"unit": [], "blister": [], "carton": []}
         for col in range(1, ws.max_column + 1):
-            tokens = []
-            for row in range(header_row, min(header_row + 3, max_row + 1)):
-                tokens.append(_header_token(ws.cell(row, col).value))
-            joined = "".join(tokens)
-            variants = set(tokens + [joined])
-            if any(_is_unit_qty_header(t) for t in variants):
+            first = _header_token(ws.cell(header_row, col).value)
+            second = _header_token(ws.cell(header_row + 1, col).value)
+            variants = {first, second, first + second}
+            if any(_is_unit_qty_header(token) for token in variants):
                 found["unit"].append(col)
-            if any(_is_blister_qty_header(t) for t in variants):
+            if any(_is_blister_qty_header(token) for token in variants):
                 found["blister"].append(col)
-            if any(_is_carton_qty_header(t) for t in variants):
+            if any(_is_carton_qty_header(token) for token in variants):
                 found["carton"].append(col)
         if found["unit"] and found["blister"] and found["carton"]:
             distance = abs((header_row + 1) - data_start)
-            candidates.append((distance, header_row,
-                               found["unit"][0], found["blister"][0], found["carton"][0]))
+            candidates.append((
+                distance, header_row,
+                found["unit"][0], found["blister"][0], found["carton"][0]
+            ))
     if not candidates:
         return None, None, None
     _, _, unit_col, blister_col, carton_col = min(candidates)
     return unit_col, blister_col, carton_col
-
 
 def _rule_size(value):
     raw = str(value or "").strip().replace('"', "").upper()
