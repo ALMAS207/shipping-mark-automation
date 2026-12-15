@@ -687,15 +687,18 @@ def _write_sheet(ws, port, order, groups):
         previous_size = group["size"]
         previous_colour = group["colour"]
 
-    # Merge one Colour cell across every consecutive size row of the
-    # same colour. Size is deliberately NOT part of the merge condition.
+    # Merge Colour cells separately for each Size. A colour block must
+    # never span across different sizes, even when the colour is identical.
+    # Repeated rows for the same colour + size share one vertically merged cell.
     row = data_start
     while row < data_start + needed:
         end_row = row
         colour = str(ws.cell(row, colour_col).value or "").strip()
+        size_value = _rule_size(ws.cell(row, size_col).value)
         while end_row + 1 < data_start + needed:
             next_colour = str(ws.cell(end_row + 1, colour_col).value or "").strip()
-            if next_colour != colour:
+            next_size = _rule_size(ws.cell(end_row + 1, size_col).value)
+            if next_colour.upper() != colour.upper() or next_size != size_value:
                 break
             end_row += 1
         if end_row > row and colour:
