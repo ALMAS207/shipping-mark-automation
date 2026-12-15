@@ -395,19 +395,18 @@ def _write_sheet(ws, port, order, groups):
         names = normalized_aliases[field]
         found = []
         for (rr, cc), val in cell_text.items():
-            # Exact header labels always outrank labels embedded in a
-            # combined header such as "KEY CODE SIZE".
-            if any(val == name for name in names):
-                found.append((rr, cc, 4))
-            elif any(len(name) >= 7 and name in val for name in names):
-                found.append((rr, cc, 3))
+            # A physical column is accepted only when its own cell contains
+            # the complete header label. Partial overlaps such as KEYCODE
+            # inside KEYCODESIZE are not treated as separate columns.
+            if val in names:
+                found.append((rr, cc, 10))
+        # Support vertically stacked header fragments (for example TTL / CTN)
+        # only within the same physical column and a short header band.
         for cc in range(1, ws.max_column + 1):
-            vals = [cell_text.get((rr, cc), "") for rr in range(1, ws.max_row + 1)]
             for rr in range(1, ws.max_row + 1):
-                combined = "".join(vals[rr-1:rr+3])
+                combined = "".join(cell_text.get((r2, cc), "") for r2 in range(rr, min(ws.max_row, rr + 2) + 1))
                 if any(name and name in combined for name in names):
-                    found.append((rr, cc, 1))
-        # Keep the strongest match for each coordinate.
+                    found.append((rr, cc, 5))
         strongest = {}
         for rr, cc, score in found:
             strongest[(rr, cc)] = max(score, strongest.get((rr, cc), 0))
