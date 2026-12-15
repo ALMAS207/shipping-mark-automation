@@ -278,11 +278,31 @@ def _port_for_sheet(sheet_name):
     return None
 
 
+def _size_sort_key(value):
+    """Sort numeric garment sizes ascending, then standard alpha sizes small-to-large."""
+    raw = _rule_size(value)
+    alpha_order = {
+        "XXXS": 0, "XXS": 1, "2XS": 1, "XS": 2, "S": 3,
+        "M": 4, "L": 5, "XL": 6, "2XL": 7, "XXL": 7,
+        "3XL": 8, "XXXL": 8, "4XL": 9, "5XL": 10, "6XL": 11,
+    }
+    if raw in alpha_order:
+        return (0, alpha_order[raw], raw)
+    try:
+        return (1, float(raw), "")
+    except (TypeError, ValueError):
+        return (2, raw)
+
+
 def _carton_groups(records, port, rules):
     groups = []
     carton_no = 1
     missing_rules = []
-    for rec in records:
+    # The PDF can list sizes in any order. Packing List carton numbering and
+    # rows must always follow ascending size, while preserving source order
+    # for records that have the same size.
+    ordered_records = sorted(records, key=lambda rec: _size_sort_key(rec.get("size", "")))
+    for rec in ordered_records:
         qty = rec["locations"].get(port, 0)
         if qty <= 0:
             continue
