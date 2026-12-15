@@ -129,44 +129,95 @@ def _rule_size(value):
 
 def extract_carton_rules(wb):
     """
-    Read the supplied Kmart Packing List Format by its established template layout.
-    This format's rule table uses:
-      Key Code = I, Size = J, Unit Qty = M, Blister Qty = R
-    Data starts at row 44; continuation rows may use quote marks in Key Code/Size.
-    No header/column searching and no invented carton capacity.
+    Discover the blister-rule table from the uploaded workbook headers.
+    No fixed column letters, row numbers, or assumed template positions.
     """
+    def norm_header(value):
+        return re.sub(r"[^A-Z0-9]", "", str(value or "").upper())
+
+    aliases = {
+        "keycode": ("KEYCODE", "KEY CODE"),
+        "size": ("SIZE",),
+        "unit": ("UNITQTY", "UNIT QUANTITY"),
+        "blister": ("BLISTERQTY", "BLISTER QUANTITY"),
+    }
+    aliases = {k: tuple(norm_header(x) for x in v) for k, v in aliases.items()}
     keycode_values = defaultdict(list)
     generic_values = defaultdict(list)
-
-    KEYCODE_COL = 9   # I: KEY CODE
-    SIZE_COL = 10     # J: SIZE
-    UNIT_QTY_COL = 13 # M: Unit Qty
-    BLISTER_QTY_COL = 18 # R: Blister Qty
-    DATA_START_ROW = 44
+    discovered_sheets = []
 
     for ws in wb.worksheets:
-        if ws.max_column < BLISTER_QTY_COL or ws.max_row < DATA_START_ROW:
+        text_cells = {}
+        for rr in range(1, ws.max_row + 1):
+            for cc in range(1, ws.max_column + 1):
+                value = norm_header(ws.cell(rr, cc).value)
+                if value:
+                    text_cells[(rr, cc)] = value
+
+        candidates = {}
+        for field, names in aliases.items():
+            found = []
+            for (rr, cc), value in text_cells.items():
+                if value in names:
+                    found.append((rr, cc, 5))
+                elif any(len(name) >= 7 and name in value for name in names):
+                    found.append((rr, cc, 3))
+            # Detect two-line / vertically stacked header labels in the same column.
+            for cc in range(1, ws.max_column + 1):
+                for rr in range(1, ws.max_row + 1):
+                    combined = "".join(text_cells.get((r2, cc), "") for r2 in range(rr, min(ws.max_row, rr + 2) + 1))
+                    if any(name and name in combined for name in names):
+                        found.append((rr, cc, 2))
+            best = {}
+            for rr, cc, score in found:
+                best[(rr, cc)] = max(score, best.get((rr, cc), 0))
+            candidates[field] = [(rr, cc, score) for (rr, cc), score in best.items()]
+
+        rows = sorted({rr for items in candidates.values() for rr, _, _ in items})
+        best_mapping = None
+        best_rank = None
+        for anchor in rows:
+            window = [
+                (field, rr, cc, score)
+                for field, items in candidates.items()
+                for rr, cc, score in items
+                if anchor <= rr <= anchor + 3
+            ]
+            # Require four distinct header fields and four distinct columns.
+            for key_item in [x for x in window if x[0] == "keycode"]:
+                for size_item in [x for x in window if x[0] == "size" and x[2] != key_item[2]]:
+                    for unit_item in [x for x in window if x[0] == "unit" and x[2] not in (key_item[2], size_item[2])]:
+                        for blister_item in [x for x in window if x[0] == "blister" and x[2] not in (key_item[2], size_item[2], unit_item[2])]:
+                            chosen = (key_item, size_item, unit_item, blister_item)
+                            rank = (sum(x[3] for x in chosen), -max(x[1] for x in chosen), -anchor)
+                            if best_rank is None or rank > best_rank:
+                                best_rank = rank
+                                best_mapping = {
+                                    "keycode": key_item[2], "size": size_item[2],
+                                    "unit": unit_item[2], "blister": blister_item[2],
+                                    "header_bottom": max(x[1] for x in chosen),
+                                }
+
+        if not best_mapping:
             continue
 
+        header_bottom = best_mapping["header_bottom"]
+        discovered_sheets.append(ws.title)
         prev_size = prev_unit = prev_keycode = None
-        found_rule_row = False
-        for row in range(DATA_START_ROW, ws.max_row + 1):
-            row_text = " ".join(
-                str(ws.cell(row, col).value or "")
-                for col in range(1, min(ws.max_column, 12) + 1)
-            ).upper()
-            if row_text.strip().startswith("TOTAL"):
+        for row in range(header_bottom + 1, ws.max_row + 1):
+            row_text = "".join(norm_header(ws.cell(row, col).value) for col in range(1, ws.max_column + 1))
+            if "TOTAL" in row_text or "SUMMARY" in row_text:
                 break
 
-            raw_size = str(ws.cell(row, SIZE_COL).value or "").strip().replace('"', "")
+            raw_size = str(ws.cell(row, best_mapping["size"]).value or "").strip().replace('"', "")
             size = _rule_size(raw_size) or prev_size
-            unit = _num(ws.cell(row, UNIT_QTY_COL).value) or prev_unit
+            unit = _num(ws.cell(row, best_mapping["unit"]).value) or prev_unit
 
-            raw_keycode = str(ws.cell(row, KEYCODE_COL).value or "").strip()
+            raw_keycode = str(ws.cell(row, best_mapping["keycode"]).value or "").strip()
             if raw_keycode in ('"', "''"):
                 raw_keycode = ""
             keycode = re.sub(r"\.0$", "", raw_keycode) or prev_keycode
-            blister = _num(ws.cell(row, BLISTER_QTY_COL).value)
+            blister = _num(ws.cell(row, best_mapping["blister"]).value)
 
             if size:
                 prev_size = size
@@ -177,19 +228,14 @@ def extract_carton_rules(wb):
 
             if not (size and unit > 0 and blister > 0):
                 continue
-
-            found_rule_row = True
             generic_values[(size, unit)].append(blister)
             if keycode:
                 keycode_values[(keycode, size, unit)].append(blister)
 
-        # Only use sheets containing actual rule rows. Repeated identical
-        # rules across destination sheets are consolidated by _resolve_blister_rule.
-
     if not generic_values:
         raise ValueError(
-            "আপনার Packing List Format-এর নির্ধারিত I/J/M/R Rule Table-এ "
-            "Size, Unit Qty ও Blister Qty পাওয়া যায়নি।"
+            "আপনার Format-এ Key Code, Size, Unit Qty ও Blister Qty Header একসঙ্গে থাকা Rule Table পাওয়া যায়নি। "
+            "কোনো Fixed Column বা Row ব্যবহার করা হয়নি; Format-এর Header শনাক্ত করা যায়নি বলে ভুল Packing List বন্ধ করা হয়েছে।"
         )
 
     return {"keycode": keycode_values, "generic": generic_values}
