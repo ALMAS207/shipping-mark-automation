@@ -324,6 +324,18 @@ def _write_sheet(ws, port, order, groups):
     needed = len(groups)
     available = total_row - data_start
 
+    # Use one canonical Colour font size from the supplied template.
+    # This prevents old sample rows with mixed font sizes from leaking into output.
+    template_colour_font_size = None
+    for template_row in range(data_start, total_row):
+        template_colour_value = ws.cell(template_row, 7).value
+        if template_colour_value not in (None, ""):
+            template_colour_font_size = ws.cell(template_row, 7).font.sz
+            if template_colour_font_size:
+                break
+    if not template_colour_font_size:
+        template_colour_font_size = ws.cell(data_start, 7).font.sz or 11
+
     # Existing templates merge repeated Colour cells vertically. Unmerge only
     # the old sample data area so each newly generated row can carry its own data.
     body_merges = [
@@ -460,7 +472,7 @@ def _write_sheet(ws, port, order, groups):
             colour_font = copy(colour_cell.font)
             colour_font = Font(
                 name=colour_font.name,
-                sz=colour_font.sz,
+                sz=template_colour_font_size,
                 b=True,
                 i=colour_font.i,
                 color=colour_font.color,
