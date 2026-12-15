@@ -344,28 +344,55 @@ def _write_sheet(ws, port, order, groups):
             if val:
                 cell_text[(rr, cc)] = val
 
+
     def _col_candidates(field):
         names = normalized_aliases[field]
         found = []
         for (rr, cc), val in cell_text.items():
             if any(val == name or (len(name) >= 7 and name in val) for name in names):
                 found.append((rr, cc, 3))
-        # Headers split across adjacent rows, e.g. "Unit blister" / "PER CTN".
         for cc in range(1, ws.max_column + 1):
             vals = [cell_text.get((rr, cc), "") for rr in range(1, ws.max_row + 1)]
             for rr in range(1, ws.max_row + 1):
                 combined = "".join(vals[rr-1:rr+3])
                 if any(name and name in combined for name in names):
                     found.append((rr, cc, 2))
-        # Prefer candidates near the detail table and columns with header cells.
-        found.sort(key=lambda x: (abs(x[0] - 43), -x[2], x[1]))
-        return found
+        return list({(rr, cc): (rr, cc, score) for rr, cc, score in found}.values())
 
+    candidates_by_field = {field: _col_candidates(field) for field in aliases}
+    all_candidate_rows = sorted({
+        rr for candidates in candidates_by_field.values()
+        for rr, _, _ in candidates
+    })
+    if not all_candidate_rows:
+        raise ValueError(f"{ws.title}: Format-এর কোনো Table Header শনাক্ত হয়নি.")
+
+    best_cluster = []
+    best_score = -1
+    for anchor_row in all_candidate_rows:
+        cluster = [
+            (field, item)
+            for field, candidates in candidates_by_field.items()
+            for item in candidates
+            if anchor_row <= item[0] <= anchor_row + 3
+        ]
+        score = len({field for field, _ in cluster})
+        if score > best_score:
+            best_score = score
+            best_cluster = cluster
+    if best_score < 8:
+        raise ValueError(
+            f"{ws.title}: Format-এর Table Header একসঙ্গে শনাক্ত হয়নি। "
+            "সব প্রয়োজনীয় Header একই Table-এর মধ্যে থাকতে হবে।"
+        )
+
+    header_bottom = max(item[0] for _, item in best_cluster)
     columns = {}
     for field in aliases:
-        candidates = _col_candidates(field)
-        if candidates:
-            columns[field] = candidates[0][1]
+        field_candidates = [item for name, item in best_cluster if name == field]
+        if field_candidates:
+            field_candidates.sort(key=lambda item: (-item[2], abs(item[0] - header_bottom), item[1]))
+            columns[field] = field_candidates[0][1]
 
     required_fields = (
         "ctn_no", "pack_no", "colour", "keycode", "size", "unit_qty",
@@ -374,22 +401,13 @@ def _write_sheet(ws, port, order, groups):
     )
     missing = [field for field in required_fields if field not in columns]
     if missing:
-        readable = ", ".join(missing)
         raise ValueError(
-            f"{ws.title}: আপনার Format-এর Header থেকে এই ঘরগুলো শনাক্ত হয়নি: "
-            f"{readable}। Header-এর লেখা ঠিক রেখে আবার Upload করুন।"
+            f"{ws.title}: Format-এর Header থেকে এই ঘরগুলো শনাক্ত হয়নি: "
+            f"{', '.join(missing)}। Header-এর লেখা ঠিক রেখে আবার Upload করুন।"
         )
 
-    # Locate the table header row from the discovered field columns.
-    header_row_scores = {}
-    for field, col in columns.items():
-        for rr in range(1, min(ws.max_row, 80) + 1):
-            if (rr, col) in cell_text:
-                header_row_scores[rr] = header_row_scores.get(rr, 0) + 1
-    if not header_row_scores:
-        raise ValueError(f"{ws.title}: Packing List table header শনাক্ত হয়নি।")
-    header_row = max(header_row_scores, key=header_row_scores.get)
-    data_start = header_row + 1
+    header_row = header_bottom
+    data_start = header_bottom + 1
 
     # The TOTAL row follows the detail rows; locate it in the discovered
     # CTN NO column rather than assuming column A.
@@ -436,7 +454,7 @@ def _write_sheet(ws, port, order, groups):
             if template_colour_font_size:
                 break
     if not template_colour_font_size:
-        template_colour_font_size = ws.cell(data_start, 7).font.sz or 11
+        template_colour_font_size = ws.cell(data_start, columns["colour"]).font.sz or 11
 
     # Existing templates merge repeated Colour cells vertically. Unmerge only
     # the old sample data area so each newly generated row can carry its own data.
