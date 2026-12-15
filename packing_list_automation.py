@@ -324,28 +324,56 @@ def _write_sheet(ws, port, order, groups):
     needed = len(groups)
     available = total_row - data_start
 
-    # Read the two requested output columns from the supplied Format headers
-    # (header may be split over rows 40 and 41). Preserve the Format's
-    # existing carton measurement text before clearing old sample rows.
-    def _header_text(col):
-        return " ".join(
-            str(ws.cell(header_row, col).value or "").strip()
-            for header_row in (40, 41)
-        ).upper().replace(".", "").replace("_", " ")
+    # Detect requested fields wherever they appear in the supplied worksheet.
+    # Do not assume fixed header rows (e.g. 40/41) or fixed column letters.
+    # Templates often wrap a header over multiple lines or merge header cells,
+    # so inspect every cell and a short vertical window in the same column.
+    import re
+    def _norm_header(value):
+        value = str(value or "").upper().replace("\\n", " ")
+        value = re.sub(r"[^A-Z0-9]+", "", value)
+        return value
 
-    ttl_blister_col = carton_mas_col = None
-    for col in range(1, ws.max_column + 1):
-        header = " ".join(_header_text(col).split())
-        compact = header.replace(" ", "")
-        if "TTLBLISTERQTY" in compact:
-            ttl_blister_col = col
-        if "CORTONMAS" in compact or "CARTONMAS" in compact:
-            carton_mas_col = col
+    def _find_format_field(aliases):
+        aliases = tuple(_norm_header(x) for x in aliases)
+        max_row = ws.max_row
+        max_col = ws.max_column
+        # First inspect individual cells, including merged-cell anchors.
+        for row_idx in range(1, max_row + 1):
+            for col_idx in range(1, max_col + 1):
+                cell_value = _norm_header(ws.cell(row_idx, col_idx).value)
+                if any(alias and alias in cell_value for alias in aliases):
+                    return col_idx
+        # Then inspect wrapped/split headers spanning up to four rows.
+        for col_idx in range(1, max_col + 1):
+            values = [
+                _norm_header(ws.cell(row_idx, col_idx).value)
+                for row_idx in range(1, max_row + 1)
+            ]
+            for start_idx in range(len(values)):
+                combined = "".join(values[start_idx:start_idx + 4])
+                if any(alias and alias in combined for alias in aliases):
+                    return col_idx
+        return None
+
+    ttl_blister_col = _find_format_field((
+        "TTL Blister QTY", "Total Blister QTY", "Blister Total QTY"
+    ))
+    carton_mas_col = _find_format_field((
+        "CORTON MAS", "CARTON MAS", "CARTON MEASUREMENT",
+        "CARTON MEASURE", "CORTON MEASUREMENT"
+    ))
 
     if ttl_blister_col is None:
-        raise ValueError(f"{ws.title}: Format-এ 'TTL Blister QTY' কলাম পাওয়া যায়নি।")
+        raise ValueError(
+            f"{ws.title}: আপনার Format-এর কোথাও 'TTL Blister QTY' "
+            "Header শনাক্ত হয়নি। Header-এর লেখা/বানান পরীক্ষা করুন।"
+        )
     if carton_mas_col is None:
-        raise ValueError(f"{ws.title}: Format-এ 'CORTON MAS' কলাম পাওয়া যায়নি।")
+        raise ValueError(
+            f"{ws.title}: আপনার Format-এর কোথাও 'CORTON MAS' "
+            "Header শনাক্ত হয়নি। Header-এর লেখা/বানান পরীক্ষা করুন।"
+        )
 
     carton_mas_value = None
     for template_row in range(data_start, total_row):
