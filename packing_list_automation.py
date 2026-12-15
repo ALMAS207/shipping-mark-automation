@@ -471,9 +471,24 @@ def _write_sheet(ws, port, order, groups):
     used_columns = set()
     for field in ordered_fields:
         field_candidates = [item for name, item in best_cluster if name == field]
-        field_candidates.sort(
-            key=lambda item: (-item[2], abs(item[0] - header_bottom), item[1])
-        )
+        if field == "colour":
+            # When a template contains both "COLOR" and "COLOUR", the
+            # explicit British "COLOUR" header is the actual data field.
+            # Prefer that exact label over the secondary "COLOR" label.
+            def _colour_header_rank(item):
+                rr, cc, score = item
+                label = cell_text.get((rr, cc), "")
+                return (
+                    1 if label == "COLOUR" else 0,
+                    score,
+                    -abs(rr - header_bottom),
+                    -cc,
+                )
+            field_candidates.sort(key=_colour_header_rank, reverse=True)
+        else:
+            field_candidates.sort(
+                key=lambda item: (-item[2], abs(item[0] - header_bottom), item[1])
+            )
         for candidate in field_candidates:
             if candidate[1] not in used_columns:
                 columns[field] = candidate[1]
