@@ -333,14 +333,32 @@ def _write_sheet(ws, port, order, groups):
     for merge_ref in body_merges:
         ws.unmerge_cells(merge_ref)
 
-    # Keep the supplied template's exact row structure. Never insert extra
-    # output rows/cells; fail clearly rather than changing the user's format.
-    if needed > available:
-        raise ValueError(
-            f"{ws.title}: Format-এ {available}টি data row আছে, কিন্তু "
-            f"{needed}টি row দরকার। অতিরিক্ত row যোগ না করে Format-এর "
-            "নির্ধারিত জায়গার মধ্যে ডেটা বসানো সম্ভব নয়।"
-        )
+    # If the template has fewer detail rows than required, create only
+    # the missing rows by cloning the template's own detail-row formatting.
+    # Shift merged summary/header blocks below the insertion point so the
+    # original summary, borders and print layout remain in the same order.
+    extra = max(0, needed - available)
+    if extra:
+        shifted_merges = []
+        for rng in list(ws.merged_cells.ranges):
+            if rng.min_row >= total_row:
+                shifted_merges.append((
+                    rng.min_col, rng.min_row + extra,
+                    rng.max_col, rng.max_row + extra
+                ))
+                ws.unmerge_cells(str(rng))
+        ws.insert_rows(total_row, extra)
+        for min_col, min_row, max_col, max_row in shifted_merges:
+            ws.merge_cells(start_row=min_row, start_column=min_col,
+                           end_row=max_row, end_column=max_col)
+        for new_row in range(total_row, total_row + extra):
+            _copy_row_style(ws, data_start, new_row)
+        # Restore the template's row heights for all generated detail rows.
+        source_height = ws.row_dimensions[data_start].height
+        for new_row in range(total_row, total_row + extra):
+            if source_height is not None:
+                ws.row_dimensions[new_row].height = source_height
+        total_row += extra
 
     for row in range(data_start, total_row):
         for col in range(1, ws.max_column + 1):
