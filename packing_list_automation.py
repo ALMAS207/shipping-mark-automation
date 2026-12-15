@@ -540,8 +540,13 @@ def _write_sheet(ws, port, order, groups):
     ttl_ctn_col = cols["ttl_ctn"]
     ttl_qty_col = cols["ttl_qty"]
 
-    # If CTN NO is a merged two-column header, preserve its range layout.
-    ctn_end_col = ctn_no_col + 1
+    # If CTN NO spans multiple columns in the supplied template, detect
+    # that exact merged range instead of assuming the next column.
+    ctn_end_col = ctn_no_col
+    for merged in ws.merged_cells.ranges:
+        if merged.min_row <= header_row <= merged.max_row and merged.min_col <= ctn_no_col <= merged.max_col:
+            ctn_end_col = merged.max_col
+            break
     previous_keycode = previous_size = previous_colour = None
     for i, group in enumerate(groups):
         row = data_start + i
