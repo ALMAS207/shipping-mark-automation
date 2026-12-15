@@ -491,11 +491,12 @@ def _write_sheet(ws, port, order, groups):
     if total_qty_col and total_qty_col != total_ctn_col:
         ws.cell(total_row, total_qty_col).value = port_qty
 
-    if ws.print_area and extra:
+    if ws.print_area and (extra or surplus):
         try:
             area_ref = str(ws.print_area).split("!")[-1].replace("$", "")
             min_col, min_row, max_col, max_row = range_boundaries(area_ref)
-            ws.print_area = f"{get_column_letter(min_col)}{min_row}:{get_column_letter(max_col)}{max_row + extra}"
+            row_delta = extra - surplus
+            ws.print_area = f"{get_column_letter(min_col)}{min_row}:{get_column_letter(max_col)}{max_row + row_delta}"
         except Exception:
             pass
     return port_qty, carton_total
