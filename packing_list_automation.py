@@ -509,71 +509,75 @@ def _write_sheet(ws, port, order, groups):
             if not isinstance(cell, MergedCell):
                 cell.value = None
 
-    # Follow the supplied Kmart template's fixed field positions directly.
-    # Unit Qty = M, Blister Qty = R, Qty in CTN = S.
-    # Do not scan the worksheet for headers or guess alternative columns.
-    unit_col, blister_col, carton_qty_col = 13, 18, 19
+    cols = columns
+    ctn_no_col = cols["ctn_no"]
+    pack_no_col = cols["pack_no"]
+    colour_col = cols["colour"]
+    keycode_col = cols["keycode"]
+    size_col = cols["size"]
+    unit_col = cols["unit_qty"]
+    unit_blister_col = cols["unit_blister"]
+    blister_col = cols["blister_qty"]
+    carton_qty_col = cols["qty_in_ctn"]
+    ttl_ctn_col = cols["ttl_ctn"]
+    ttl_qty_col = cols["ttl_qty"]
 
+    # If CTN NO is a merged two-column header, preserve its range layout.
+    ctn_end_col = ctn_no_col + 1
     previous_keycode = previous_size = previous_colour = None
     for i, group in enumerate(groups):
         row = data_start + i
-        ws.cell(row, 1).value = group["carton_start"]
-        ws.cell(row, 2).value = group["carton_end"]
-        ws.cell(row, 3).value = group["pack_no"]
-        ws.cell(row, 7).value = group["colour"]
+        ws.cell(row, ctn_no_col).value = group["carton_start"]
+        if ctn_end_col <= ws.max_column and ctn_end_col not in (
+            pack_no_col, colour_col, keycode_col, size_col, unit_col,
+            unit_blister_col, blister_col, carton_qty_col, ttl_ctn_col,
+            ttl_qty_col, ttl_blister_col, carton_mas_col
+        ):
+            ws.cell(row, ctn_end_col).value = group["carton_end"]
+        ws.cell(row, pack_no_col).value = group["pack_no"]
+        ws.cell(row, colour_col).value = group["colour"]
 
-        # As shown in the supplied sample: repeat values are represented by
-        # a double-quote mark in consecutive rows of the same colour block.
         keycode_text = str(group["keycode"])
         size_text = str(group["size"])
         same_colour = str(group["colour"]).strip().upper() == str(previous_colour or "").strip().upper()
-        ws.cell(row, 9).value = '"' if same_colour and keycode_text == str(previous_keycode) else group["keycode"]
-        ws.cell(row, 10).value = '"' if same_colour and size_text == str(previous_size) else group["size"]
+        ws.cell(row, keycode_col).value = '"' if same_colour and keycode_text == str(previous_keycode) else group["keycode"]
+        ws.cell(row, size_col).value = '"' if same_colour and size_text == str(previous_size) else group["size"]
 
         ws.cell(row, unit_col).value = group["unit_qty"]
-        # Unit blister PER CTN is always zero in the supplied format.
-        ws.cell(row, 17).value = 0
+        ws.cell(row, unit_blister_col).value = 0
         ws.cell(row, blister_col).value = group["blister_qty"]
         ws.cell(row, carton_qty_col).value = group["qty_per_carton"]
+        ws.cell(row, ttl_ctn_col).value = group["carton_count"]
+        ws.cell(row, ttl_qty_col).value = group["qty_per_carton"] * group["carton_count"]
+        ws.cell(row, ttl_blister_col).value = group["blister_qty"] * group["carton_count"]
+        if carton_mas_value not in (None, ""):
+            ws.cell(row, carton_mas_col).value = carton_mas_value
 
         previous_keycode = group["keycode"]
         previous_size = group["size"]
         previous_colour = group["colour"]
-
-        # Template totals: T/U are TTL CTN / TTL QTY in the supplied layout.
-        ttl_ctn_col, ttl_qty_col = 20, 21
-        if ttl_ctn_col not in (unit_col, blister_col, carton_qty_col):
-            ws.cell(row, ttl_ctn_col).value = group["carton_count"]
-        if ttl_qty_col not in (unit_col, blister_col, carton_qty_col):
-            ws.cell(row, ttl_qty_col).value = group["qty_per_carton"] * group["carton_count"]
-
-        # Requested fields: total blister quantity and carton measurement.
-        ws.cell(row, ttl_blister_col).value = group["blister_qty"] * group["carton_count"]
-        if carton_mas_value not in (None, ""):
-            ws.cell(row, carton_mas_col).value = carton_mas_value
 
     # Merge Colour only within the same Colour + Size block.
     # A Colour cell must not stretch across several different sizes.
     row = data_start
     while row < data_start + needed:
         end_row = row
-        colour = str(ws.cell(row, 7).value or "").strip()
-        size = str(ws.cell(row, 10).value or "").strip().replace('"', "")
-        # Resolve a continuation quote to the previous row's size.
+        colour = str(ws.cell(row, colour_col).value or "").strip()
+        size = str(ws.cell(row, size_col).value or "").strip().replace('"', "")
         if size == "" or size == '"':
-            size = str(ws.cell(row - 1, 10).value or "").strip().replace('"', "") if row > data_start else ""
+            size = str(ws.cell(row - 1, size_col).value or "").strip().replace('"', "") if row > data_start else ""
         while end_row + 1 < data_start + needed:
-            next_colour = str(ws.cell(end_row + 1, 7).value or "").strip()
-            next_size = str(ws.cell(end_row + 1, 10).value or "").strip().replace('"', "")
+            next_colour = str(ws.cell(end_row + 1, colour_col).value or "").strip()
+            next_size = str(ws.cell(end_row + 1, size_col).value or "").strip().replace('"', "")
             if next_size == "" or next_size == '"':
                 next_size = size
             if next_colour != colour or next_size != size:
                 break
             end_row += 1
         if end_row > row and colour:
-            ws.merge_cells(start_row=row, start_column=7, end_row=end_row, end_column=7)
+            ws.merge_cells(start_row=row, start_column=colour_col, end_row=end_row, end_column=colour_col)
         if colour:
-            colour_cell = ws.cell(row, 7)
+            colour_cell = ws.cell(row, colour_col)
             # Preserve the exact font size/type from the supplied template.
             # Only make the Colour label bold; do not force a larger font.
             colour_font = copy(colour_cell.font)
@@ -617,11 +621,9 @@ def _write_sheet(ws, port, order, groups):
 
     ws.cell(total_row, 1).value = "TOTAL="
     # Supplied template positions: T = TTL CTN, U = TTL QTY.
-    total_ctn_col, total_qty_col = 20, 21
-    if total_ctn_col:
-        ws.cell(total_row, total_ctn_col).value = carton_total
-    if total_qty_col and total_qty_col != total_ctn_col:
-        ws.cell(total_row, total_qty_col).value = port_qty
+    total_ctn_col, total_qty_col = ttl_ctn_col, ttl_qty_col
+    ws.cell(total_row, total_ctn_col).value = carton_total
+    ws.cell(total_row, total_qty_col).value = port_qty
 
     if ws.print_area and (extra or surplus):
         try:
