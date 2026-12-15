@@ -363,17 +363,31 @@ def _write_sheet(ws, port, order, groups):
     # Do not scan the worksheet for headers or guess alternative columns.
     unit_col, blister_col, carton_qty_col = 13, 18, 19
 
+    previous_keycode = previous_size = previous_colour = None
     for i, group in enumerate(groups):
         row = data_start + i
         ws.cell(row, 1).value = group["carton_start"]
         ws.cell(row, 2).value = group["carton_end"]
         ws.cell(row, 3).value = group["pack_no"]
         ws.cell(row, 7).value = group["colour"]
-        ws.cell(row, 9).value = group["keycode"]
-        ws.cell(row, 10).value = group["size"]
+
+        # As shown in the supplied sample: repeat values are represented by
+        # a double-quote mark in consecutive rows of the same colour block.
+        keycode_text = str(group["keycode"])
+        size_text = str(group["size"])
+        same_colour = str(group["colour"]).strip().upper() == str(previous_colour or "").strip().upper()
+        ws.cell(row, 9).value = '"' if same_colour and keycode_text == str(previous_keycode) else group["keycode"]
+        ws.cell(row, 10).value = '"' if same_colour and size_text == str(previous_size) else group["size"]
+
         ws.cell(row, unit_col).value = group["unit_qty"]
+        # Unit blister PER CTN is always zero in the supplied format.
+        ws.cell(row, 17).value = 0
         ws.cell(row, blister_col).value = group["blister_qty"]
         ws.cell(row, carton_qty_col).value = group["qty_per_carton"]
+
+        previous_keycode = group["keycode"]
+        previous_size = group["size"]
+        previous_colour = group["colour"]
 
         # Supplied template positions: T = TTL CTN, U = TTL QTY.
         ttl_ctn_col, ttl_qty_col = 20, 21
@@ -392,6 +406,20 @@ def _write_sheet(ws, port, order, groups):
             end_row += 1
         if end_row > row and colour:
             ws.merge_cells(start_row=row, start_column=7, end_row=end_row, end_column=7)
+        if colour:
+            colour_cell = ws.cell(row, 7)
+            colour_cell.font = Font(
+                name=colour_cell.font.name or "Arial",
+                size=18,
+                bold=True,
+                italic=colour_cell.font.italic,
+                color=colour_cell.font.color,
+                underline=colour_cell.font.underline,
+            )
+            colour_cell.alignment = Alignment(
+                horizontal="center", vertical="center",
+                wrap_text=True,
+            )
         row = end_row + 1
 
     port_qty = sum(g["qty_per_carton"] * g["carton_count"] for g in groups)
