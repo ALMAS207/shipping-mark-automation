@@ -71,13 +71,24 @@ def parse_order_pdf(upload):
         total_qty = _num(total_match.group(1))
         if total_qty == 0:
             continue
-        key_match = re.search(r"KEYCODE:\s*(\d+)\s+([A-Z0-9]+)", block, re.I)
-        colour_size = re.search(r"COLOUR:\s*(.*?)\s+SIZE:\s*([A-Z0-9]+)", block, re.I)
-        outer = re.search(r"OUTER PACK:\s*(\d+)\s+UNITS", block, re.I)
+        # PDF text extraction may split COLOUR / SIZE across lines or
+        # insert irregular spaces. Flatten whitespace before reading fields.
+        block_flat = re.sub(r"\s+", " ", block).strip()
+        key_match = re.search(r"KEY\s*CODE\s*:\s*(\d+)\s+([A-Z0-9]+)", block_flat, re.I)
+        colour_size = re.search(
+            r"(?:COLOUR|COLOR)\s*:\s*(.*?)\s+SIZE\s*:\s*([A-Z0-9]+)",
+            block_flat, re.I
+        )
+        outer = re.search(r"OUTER\s*PACK\s*:\s*(\d+)\s+UNITS", block_flat, re.I)
         if not key_match or not colour_size:
-            raise ValueError(f"Pack {pack['pack_no']}: KEYCODE / COLOUR / SIZE শনাক্ত করা যায়নি।")
+            raise ValueError(
+                f"Pack {pack['pack_no']}: PDF থেকে KEY CODE / COLOUR / SIZE পড়া যায়নি। "
+                "PDF-এ এই তিনটি তথ্যের অবস্থান যাচাই করুন।"
+            )
         keycode, style = key_match.group(1), key_match.group(2).upper()
-        colour, size = colour_size.group(1).strip(), colour_size.group(2).strip()
+        colour, size = colour_size.group(1).strip(" :;-"), colour_size.group(2).strip()
+        if not colour:
+            raise ValueError(f"Pack {pack['pack_no']}: PDF-এ COLOUR-এর মান ফাঁকা পাওয়া গেছে।")
         unit_qty = _num(outer.group(1)) if outer else 0
         if unit_qty <= 0:
             raise ValueError(f"Pack {pack['pack_no']}: OUTER PACK UNITS পাওয়া যায়নি।")
@@ -308,7 +319,16 @@ def _carton_groups(records, port, rules):
     # The PDF can list sizes in any order. Packing List carton numbering and
     # rows must always follow ascending size, while preserving source order
     # for records that have the same size.
-    ordered_records = sorted(records, key=lambda rec: _size_sort_key(rec.get("size", "")))
+    # Keep each colour together and sort sizes small-to-large within that
+    # colour block so the Colour cell can span all sizes of that colour.
+    ordered_records = sorted(
+        records,
+        key=lambda rec: (
+            str(rec.get("colour", "")).strip().upper(),
+            _size_sort_key(rec.get("size", "")),
+            int(rec.get("pack_no", 0)),
+        )
+    )
     for rec in ordered_records:
         qty = rec["locations"].get(port, 0)
         if qty <= 0:
@@ -652,21 +672,15 @@ def _write_sheet(ws, port, order, groups):
         previous_size = group["size"]
         previous_colour = group["colour"]
 
-    # Merge Colour only within the same Colour + Size block.
-    # A Colour cell must not stretch across several different sizes.
+    # Merge one Colour cell across every consecutive size row of the
+    # same colour. Size is deliberately NOT part of the merge condition.
     row = data_start
     while row < data_start + needed:
         end_row = row
         colour = str(ws.cell(row, colour_col).value or "").strip()
-        size = str(ws.cell(row, size_col).value or "").strip().replace('"', "")
-        if size == "" or size == '"':
-            size = str(ws.cell(row - 1, size_col).value or "").strip().replace('"', "") if row > data_start else ""
         while end_row + 1 < data_start + needed:
             next_colour = str(ws.cell(end_row + 1, colour_col).value or "").strip()
-            next_size = str(ws.cell(end_row + 1, size_col).value or "").strip().replace('"', "")
-            if next_size == "" or next_size == '"':
-                next_size = size
-            if next_colour != colour or next_size != size:
+            if next_colour != colour:
                 break
             end_row += 1
         if end_row > row and colour:
