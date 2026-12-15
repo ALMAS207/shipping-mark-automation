@@ -455,14 +455,27 @@ def _write_sheet(ws, port, order, groups):
             ws.merge_cells(start_row=row, start_column=7, end_row=end_row, end_column=7)
         if colour:
             colour_cell = ws.cell(row, 7)
-            colour_cell.font = Font(
-                name=colour_cell.font.name or "Arial",
-                size=18,
-                bold=True,
-                italic=colour_cell.font.italic,
-                color=colour_cell.font.color,
-                underline=colour_cell.font.underline,
+            # Preserve the exact font size/type from the supplied template.
+            # Only make the Colour label bold; do not force a larger font.
+            colour_font = copy(colour_cell.font)
+            colour_font = Font(
+                name=colour_font.name,
+                sz=colour_font.sz,
+                b=True,
+                i=colour_font.i,
+                color=colour_font.color,
+                underline=colour_font.underline,
+                strike=colour_font.strike,
+                vertAlign=colour_font.vertAlign,
+                charset=colour_font.charset,
+                family=colour_font.family,
+                scheme=colour_font.scheme,
+                outline=colour_font.outline,
+                shadow=colour_font.shadow,
+                condense=colour_font.condense,
+                extend=colour_font.extend,
             )
+            colour_cell.font = colour_font
             colour_cell.alignment = Alignment(
                 horizontal="center", vertical="center",
                 wrap_text=True,
