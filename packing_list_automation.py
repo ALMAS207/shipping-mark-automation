@@ -333,24 +333,14 @@ def _write_sheet(ws, port, order, groups):
     for merge_ref in body_merges:
         ws.unmerge_cells(merge_ref)
 
-    extra = max(0, needed - available)
-    shifted_merges = []
-    if extra:
-        # openpyxl does not automatically move merged ranges when rows are inserted.
-        for rng in list(ws.merged_cells.ranges):
-            if rng.min_row >= total_row:
-                shifted_merges.append((
-                    rng.min_col, rng.min_row + extra,
-                    rng.max_col, rng.max_row + extra
-                ))
-                ws.unmerge_cells(str(rng))
-        ws.insert_rows(total_row, extra)
-        for min_col, min_row, max_col, max_row in shifted_merges:
-            ws.merge_cells(start_row=min_row, start_column=min_col,
-                           end_row=max_row, end_column=max_col)
-        for r in range(total_row, total_row + extra):
-            _copy_row_style(ws, data_start, r)
-        total_row += extra
+    # Keep the supplied template's exact row structure. Never insert extra
+    # output rows/cells; fail clearly rather than changing the user's format.
+    if needed > available:
+        raise ValueError(
+            f"{ws.title}: Format-এ {available}টি data row আছে, কিন্তু "
+            f"{needed}টি row দরকার। অতিরিক্ত row যোগ না করে Format-এর "
+            "নির্ধারিত জায়গার মধ্যে ডেটা বসানো সম্ভব নয়।"
+        )
 
     for row in range(data_start, total_row):
         for col in range(1, ws.max_column + 1):
@@ -396,13 +386,23 @@ def _write_sheet(ws, port, order, groups):
         if ttl_qty_col and ttl_qty_col not in (unit_col, blister_col, carton_qty_col):
             ws.cell(row, ttl_qty_col).value = group["qty_per_carton"] * group["carton_count"]
 
-    # Recreate the format's vertically grouped Colour appearance for consecutive
-    # rows of the same colour, without allowing old sample merges to misalign data.
+    # Merge Colour only within the same Colour + Size block.
+    # A Colour cell must not stretch across several different sizes.
     row = data_start
     while row < data_start + needed:
         end_row = row
-        colour = str(ws.cell(row, 7).value or "")
-        while end_row + 1 < data_start + needed and str(ws.cell(end_row + 1, 7).value or "") == colour:
+        colour = str(ws.cell(row, 7).value or "").strip()
+        size = str(ws.cell(row, 10).value or "").strip().replace('"', "")
+        # Resolve a continuation quote to the previous row's size.
+        if size == "" or size == '"':
+            size = str(ws.cell(row - 1, 10).value or "").strip().replace('"', "") if row > data_start else ""
+        while end_row + 1 < data_start + needed:
+            next_colour = str(ws.cell(end_row + 1, 7).value or "").strip()
+            next_size = str(ws.cell(end_row + 1, 10).value or "").strip().replace('"', "")
+            if next_size == "" or next_size == '"':
+                next_size = size
+            if next_colour != colour or next_size != size:
+                break
             end_row += 1
         if end_row > row and colour:
             ws.merge_cells(start_row=row, start_column=7, end_row=end_row, end_column=7)
