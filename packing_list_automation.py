@@ -625,23 +625,43 @@ def _write_sheet(ws, port, order, groups):
 
     port_qty = sum(g["qty_per_carton"] * g["carton_count"] for g in groups)
     carton_total = sum(g["carton_count"] for g in groups)
-    ws["A37"] = order.get("description") or ws["A37"].value
-    ws["A38"] = f"ORDER NO.{order['order_no']}"
-    ws["A39"] = f"STYLE NO. {order['style']}"
-    ws["A40"] = f"DEPT NO :{order['department']}"
-    ws["G38"] = port_qty
-    ws["I38"] = carton_total
 
-    for col in range(1, ws.max_column + 1):
-        label = _norm(ws.cell(34, col).value)
-        if "GROSSWT" in label or "NETWT" in label:
-            ws.cell(38, col).value = None
+    # Update summary values by locating their labels above the detail table.
+    # The target cell is determined from the label's merged range, not a
+    # hard-coded row or column address.
+    def _set_summary_value(label_aliases, value):
+        aliases_norm = tuple(_norm_header(x) for x in label_aliases)
+        for rr in range(1, header_row + 1):
+            for cc in range(1, ws.max_column + 1):
+                label = _norm_header(ws.cell(rr, cc).value)
+                if label and any(alias in label for alias in aliases_norm):
+                    right_col = cc + 1
+                    for merged in ws.merged_cells.ranges:
+                        if merged.min_row <= rr <= merged.max_row and merged.min_col <= cc <= merged.max_col:
+                            right_col = merged.max_col + 1
+                            break
+                    if right_col <= ws.max_column:
+                        ws.cell(rr, right_col).value = value
+                        return True
+        return False
 
-    ws.cell(total_row, 1).value = "TOTAL="
-    # Supplied template positions: T = TTL CTN, U = TTL QTY.
-    total_ctn_col, total_qty_col = ttl_ctn_col, ttl_qty_col
-    ws.cell(total_row, total_ctn_col).value = carton_total
-    ws.cell(total_row, total_qty_col).value = port_qty
+    _set_summary_value(("DESCRIPTION OF GOODS", "DESCRIPTION"), order.get("description"))
+    _set_summary_value(("ORDER NO", "ORDER NUMBER"), f"ORDER NO.{order['order_no']}")
+    _set_summary_value(("STYLE NO", "STYLE NUMBER"), f"STYLE NO. {order['style']}")
+    _set_summary_value(("DEPT NO", "DEPARTMENT NO"), f"DEPT NO :{order['department']}")
+    _set_summary_value(("TTL QTY", "TOTAL QTY"), port_qty)
+    _set_summary_value(("TTL CTN", "TOTAL CTN"), carton_total)
+
+    # Clear gross/net weight values beneath their labels when such fields exist.
+    for rr in range(1, header_row + 1):
+        for cc in range(1, ws.max_column + 1):
+            label = _norm_header(ws.cell(rr, cc).value)
+            if ("GROSSWT" in label or "NETWT" in label) and rr + 1 <= ws.max_row:
+                ws.cell(rr + 1, cc).value = None
+
+    ws.cell(total_row, ctn_no_col).value = "TOTAL="
+    ws.cell(total_row, ttl_ctn_col).value = carton_total
+    ws.cell(total_row, ttl_qty_col).value = port_qty
 
     if ws.print_area and (extra or surplus):
         try:
