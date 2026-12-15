@@ -486,7 +486,7 @@ def _write_sheet(ws, port, order, groups):
         # Some templates have a separate TOTAL label in the first column.
         for rr in range(data_start, ws.max_row + 1):
             if any("TOTAL" in str(ws.cell(rr, cc).value or "").upper()
-                   for cc in range(1, min(ws.max_column, 5) + 1)):
+                   for cc in range(1, ws.max_column + 1)):
                 total_row = rr
                 break
     if total_row is None:
