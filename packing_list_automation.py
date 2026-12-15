@@ -360,6 +360,35 @@ def _write_sheet(ws, port, order, groups):
                 ws.row_dimensions[new_row].height = source_height
         total_row += extra
 
+    # Remove unused template detail rows. Keep exactly the number of rows
+    # required by the generated data, then move Summary upward without
+    # disturbing merged cells below it.
+    surplus = max(0, (total_row - data_start) - needed)
+    if surplus:
+        delete_at = data_start + needed
+        shifted_merges = []
+        for rng in list(ws.merged_cells.ranges):
+            if rng.min_row >= delete_at:
+                shifted_merges.append((
+                    rng.min_col, rng.min_row - surplus,
+                    rng.max_col, rng.max_row - surplus
+                ))
+                ws.unmerge_cells(str(rng))
+            elif rng.max_row >= delete_at:
+                # A merge crossing into the removed detail area is not valid
+                # for the output table; preserve only the upper part.
+                ws.unmerge_cells(str(rng))
+                if rng.min_row < delete_at:
+                    ws.merge_cells(
+                        start_row=rng.min_row, start_column=rng.min_col,
+                        end_row=delete_at - 1, end_column=rng.max_col
+                    )
+        ws.delete_rows(delete_at, surplus)
+        for min_col, min_row, max_col, max_row in shifted_merges:
+            ws.merge_cells(start_row=min_row, start_column=min_col,
+                           end_row=max_row, end_column=max_col)
+        total_row -= surplus
+
     for row in range(data_start, total_row):
         for col in range(1, ws.max_column + 1):
             cell = ws.cell(row, col)
@@ -604,6 +633,17 @@ def generate_packing_list(order_upload, template_upload):
         port: _carton_groups(order["records"], port, rules)
         for port in active_ports
     }
+
+    # Carton numbering is continuous across the complete order:
+    # SYDNEY -> MELBOURNE -> BRISBANE -> PERTH -> AUCKLAND.
+    # Each port starts after the previous active port's last carton.
+    next_carton_no = 1
+    for port in active_ports:
+        for group in groups_by_port[port]:
+            count = group["carton_count"]
+            group["carton_start"] = next_carton_no
+            group["carton_end"] = next_carton_no + count - 1
+            next_carton_no += count
 
     # Every active order port must have a matching template sheet. Unused
     # ports are optional; e.g. an Auckland-only order needs only AUCKLAND.
