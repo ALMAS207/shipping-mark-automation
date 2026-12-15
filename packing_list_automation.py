@@ -324,6 +324,44 @@ def _write_sheet(ws, port, order, groups):
     needed = len(groups)
     available = total_row - data_start
 
+    # Read the two requested output columns from the supplied Format headers
+    # (header may be split over rows 40 and 41). Preserve the Format's
+    # existing carton measurement text before clearing old sample rows.
+    def _header_text(col):
+        return " ".join(
+            str(ws.cell(header_row, col).value or "").strip()
+            for header_row in (40, 41)
+        ).upper().replace(".", "").replace("_", " ")
+
+    ttl_blister_col = carton_mas_col = None
+    for col in range(1, ws.max_column + 1):
+        header = " ".join(_header_text(col).split())
+        compact = header.replace(" ", "")
+        if "TTLBLISTERQTY" in compact:
+            ttl_blister_col = col
+        if "CORTONMAS" in compact or "CARTONMAS" in compact:
+            carton_mas_col = col
+
+    if ttl_blister_col is None:
+        raise ValueError(f"{ws.title}: Format-এ 'TTL Blister QTY' কলাম পাওয়া যায়নি।")
+    if carton_mas_col is None:
+        raise ValueError(f"{ws.title}: Format-এ 'CORTON MAS' কলাম পাওয়া যায়নি।")
+
+    carton_mas_value = None
+    for template_row in range(data_start, total_row):
+        value = ws.cell(template_row, carton_mas_col).value
+        if value not in (None, ""):
+            carton_mas_value = value
+            break
+    if carton_mas_value in (None, ""):
+        # Some formats keep the measurement in the carton-measurement block
+        # above the table; take its first populated measurement value.
+        for template_row in range(32, 40):
+            value = ws.cell(template_row, carton_mas_col).value
+            if value not in (None, ""):
+                carton_mas_value = value
+                break
+
     # Use one canonical Colour font size from the supplied template.
     # This prevents old sample rows with mixed font sizes from leaking into output.
     template_colour_font_size = None
@@ -438,12 +476,17 @@ def _write_sheet(ws, port, order, groups):
         previous_size = group["size"]
         previous_colour = group["colour"]
 
-        # Supplied template positions: T = TTL CTN, U = TTL QTY.
+        # Template totals: T/U are TTL CTN / TTL QTY in the supplied layout.
         ttl_ctn_col, ttl_qty_col = 20, 21
-        if ttl_ctn_col and ttl_ctn_col not in (unit_col, blister_col, carton_qty_col):
+        if ttl_ctn_col not in (unit_col, blister_col, carton_qty_col):
             ws.cell(row, ttl_ctn_col).value = group["carton_count"]
-        if ttl_qty_col and ttl_qty_col not in (unit_col, blister_col, carton_qty_col):
+        if ttl_qty_col not in (unit_col, blister_col, carton_qty_col):
             ws.cell(row, ttl_qty_col).value = group["qty_per_carton"] * group["carton_count"]
+
+        # Requested fields: total blister quantity and carton measurement.
+        ws.cell(row, ttl_blister_col).value = group["blister_qty"] * group["carton_count"]
+        if carton_mas_value not in (None, ""):
+            ws.cell(row, carton_mas_col).value = carton_mas_value
 
     # Merge Colour only within the same Colour + Size block.
     # A Colour cell must not stretch across several different sizes.
