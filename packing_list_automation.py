@@ -333,19 +333,13 @@ def _copy_row_style(ws, source_row, target_row):
         ws.row_dimensions[target_row].height = ws.row_dimensions[source_row].height
 
 
-def _header_col(ws, token):
-    matches = []
-    for col in range(1, ws.max_column + 1):
-        h42, h43 = _norm(ws.cell(42, col).value), _norm(ws.cell(43, col).value)
-        if token == "TTLCTN" and h42 == "TTL" and h43 == "CTN":
-            matches.append(col)
-        elif token == "TTLQTY" and h42 == "TTL" and h43 == "QTY":
-            matches.append(col)
-        elif token not in ("TTLCTN", "TTLQTY") and token in (h42 + h43):
-            matches.append(col)
-    return matches[-1] if matches else None
-
 def _port_for_sheet(sheet_name):
+    n = _norm(sheet_name)
+    for port in PORT_ALIASES:
+        if port in n:
+            return port
+    return None
+
     n = _norm(sheet_name)
     for port in PORT_ALIASES:
         if port in n:
@@ -489,8 +483,8 @@ def _write_sheet(ws, port, order, groups):
         ws.cell(row, blister_col).value = group["blister_qty"]
         ws.cell(row, carton_qty_col).value = group["qty_per_carton"]
 
-        ttl_ctn_col = _header_col(ws, "TTLCTN")
-        ttl_qty_col = _header_col(ws, "TTLQTY")
+        # Supplied template positions: T = TTL CTN, U = TTL QTY.
+        ttl_ctn_col, ttl_qty_col = 20, 21
         if ttl_ctn_col and ttl_ctn_col not in (unit_col, blister_col, carton_qty_col):
             ws.cell(row, ttl_ctn_col).value = group["carton_count"]
         if ttl_qty_col and ttl_qty_col not in (unit_col, blister_col, carton_qty_col):
@@ -523,8 +517,8 @@ def _write_sheet(ws, port, order, groups):
             ws.cell(38, col).value = None
 
     ws.cell(total_row, 1).value = "TOTAL="
-    total_ctn_col = _header_col(ws, "TTLCTN")
-    total_qty_col = _header_col(ws, "TTLQTY")
+    # Supplied template positions: T = TTL CTN, U = TTL QTY.
+    total_ctn_col, total_qty_col = 20, 21
     if total_ctn_col:
         ws.cell(total_row, total_ctn_col).value = carton_total
     if total_qty_col and total_qty_col != total_ctn_col:
