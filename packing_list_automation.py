@@ -384,20 +384,56 @@ def _write_sheet(ws, port, order, groups):
     def _norm_header(value):
         return re.sub(r"[^A-Z0-9]", "", str(value or "").upper())
 
+    # Header aliases support common wording/abbreviations used by different
+    # buyer styles. All aliases are normalized before matching, so spaces,
+    # dots, hyphens and punctuation do not matter.
     aliases = {
-        "ctn_no": ("CTN NO", "CARTON NO", "CARTON NUMBER"),
-        "pack_no": ("PACK NO", "PACK NUMBER"),
-        "colour": ("COLOUR", "COLOR"),
-        "keycode": ("KEY CODE", "KEYCODE"),
-        "size": ("SIZE",),
-        "unit_qty": ("UNIT QTY", "UNIT QUANTITY"),
-        "unit_blister": ("UNIT BLISTER PER CTN", "UNIT BLISTER"),
-        "blister_qty": ("BLISTER QTY", "BLISTER QUANTITY"),
-        "qty_in_ctn": ("QTY IN CTN", "QUANTITY IN CTN"),
-        "ttl_ctn": ("TTL CTN", "TOTAL CTN", "TOTAL CARTONS"),
-        "ttl_qty": ("TTL QTY", "TOTAL QTY", "TOTAL QUANTITY"),
-        "ttl_blister": ("TTL BLISTER QTY", "TOTAL BLISTER QTY"),
-        "carton_mas": ("CORTON MAS", "CARTON MAS", "CARTON MEASUREMENT", "CORTON MEASUREMENT"),
+        "ctn_no": (
+            "CTN NO", "CTN NO.", "CTN NUMBER", "CARTON NO", "CARTON NO.",
+            "CARTON NUMBER", "CARTON SERIAL", "CARTON SERIAL NO",
+            "CARTON S.NO", "BOX NO", "BOX NUMBER",
+        ),
+        "pack_no": (
+            "PACK NO", "PACK NO.", "PACK NUMBER", "PACKING NO",
+            "PACKING NUMBER", "PACK NO#", "PACKING LIST NO",
+        ),
+        "colour": ("COLOUR", "COLOR", "COLOUR NAME", "COLOR NAME", "SHADE", "SHADE NAME"),
+        "keycode": ("KEY CODE", "KEYCODE", "KEY CODE NO", "KEYCODE NO", "KEY CODE NUMBER"),
+        "size": ("SIZE", "GARMENT SIZE", "ITEM SIZE", "SIZE CODE"),
+        "unit_qty": (
+            "UNIT QTY", "UNIT QUANTITY", "PCS PER UNIT", "PIECES PER UNIT",
+            "QTY PER UNIT", "UNITS", "UNIT PCS",
+        ),
+        "unit_blister": (
+            "UNIT BLISTER PER CTN", "UNIT BLISTER PER CARTON",
+            "UNIT BLISTER", "BLISTER PER CTN", "BLISTER PER CARTON",
+        ),
+        "blister_qty": (
+            "BLISTER QTY", "BLISTER QUANTITY", "BLISTER", "QTY BLISTER",
+            "NO OF BLISTER", "NUMBER OF BLISTER", "BLISTERS PER CTN",
+        ),
+        "qty_in_ctn": (
+            "QTY IN CTN", "QUANTITY IN CTN", "QTY IN CARTON",
+            "QUANTITY IN CARTON", "PCS IN CTN", "PCS PER CTN",
+            "PCS PER CARTON", "CARTON QTY", "CTN QTY",
+        ),
+        "ttl_ctn": (
+            "TTL CTN", "TOTAL CTN", "TOTAL CARTONS", "TTL CARTON",
+            "TOTAL CARTON", "NO OF CTN", "NO OF CARTONS", "CARTON COUNT",
+        ),
+        "ttl_qty": (
+            "TTL QTY", "TOTAL QTY", "TOTAL QUANTITY", "TOTAL PCS",
+            "TTL PCS", "TOTAL PIECES", "QUANTITY TOTAL",
+        ),
+        "ttl_blister": (
+            "TTL BLISTER QTY", "TOTAL BLISTER QTY", "TTL BLISTER",
+            "TOTAL BLISTER", "TOTAL BLISTERS", "BLISTER TOTAL",
+        ),
+        "carton_mas": (
+            "CORTON MAS", "CARTON MAS", "CARTON MEASUREMENT",
+            "CORTON MEASUREMENT", "CARTON MEAS", "CTN MEAS",
+            "CTN MEASUREMENT", "CARTON DIMENSION", "CTN DIMENSION",
+        ),
     }
     normalized_aliases = {k: tuple(_norm_header(x) for x in v) for k, v in aliases.items()}
 
