@@ -312,69 +312,107 @@ def _carton_groups(records, port, rules):
 
 
 def _write_sheet(ws, port, order, groups):
+    # Discover the detail table and all required columns from the uploaded
+    # template itself. No fixed column letters or fixed header-row numbers.
+    import re
+    def _norm_header(value):
+        return re.sub(r"[^A-Z0-9]", "", str(value or "").upper())
+
+    aliases = {
+        "ctn_no": ("CTN NO", "CARTON NO", "CARTON NUMBER"),
+        "pack_no": ("PACK NO", "PACK NUMBER"),
+        "colour": ("COLOUR", "COLOR"),
+        "keycode": ("KEY CODE", "KEYCODE"),
+        "size": ("SIZE",),
+        "unit_qty": ("UNIT QTY", "UNIT QUANTITY"),
+        "unit_blister": ("UNIT BLISTER PER CTN", "UNIT BLISTER"),
+        "blister_qty": ("BLISTER QTY", "BLISTER QUANTITY"),
+        "qty_in_ctn": ("QTY IN CTN", "QUANTITY IN CTN"),
+        "ttl_ctn": ("TTL CTN", "TOTAL CTN", "TOTAL CARTONS"),
+        "ttl_qty": ("TTL QTY", "TOTAL QTY", "TOTAL QUANTITY"),
+        "ttl_blister": ("TTL BLISTER QTY", "TOTAL BLISTER QTY"),
+        "carton_mas": ("CORTON MAS", "CARTON MAS", "CARTON MEASUREMENT", "CORTON MEASUREMENT"),
+    }
+    normalized_aliases = {k: tuple(_norm_header(x) for x in v) for k, v in aliases.items()}
+
+    # Build normalized text for every cell; merged header labels are stored
+    # in their top-left anchor. Also combine vertical header fragments.
+    cell_text = {}
+    for rr in range(1, ws.max_row + 1):
+        for cc in range(1, ws.max_column + 1):
+            val = _norm_header(ws.cell(rr, cc).value)
+            if val:
+                cell_text[(rr, cc)] = val
+
+    def _col_candidates(field):
+        names = normalized_aliases[field]
+        found = []
+        for (rr, cc), val in cell_text.items():
+            if any(val == name or (len(name) >= 7 and name in val) for name in names):
+                found.append((rr, cc, 3))
+        # Headers split across adjacent rows, e.g. "Unit blister" / "PER CTN".
+        for cc in range(1, ws.max_column + 1):
+            vals = [cell_text.get((rr, cc), "") for rr in range(1, ws.max_row + 1)]
+            for rr in range(1, ws.max_row + 1):
+                combined = "".join(vals[rr-1:rr+3])
+                if any(name and name in combined for name in names):
+                    found.append((rr, cc, 2))
+        # Prefer candidates near the detail table and columns with header cells.
+        found.sort(key=lambda x: (abs(x[0] - 43), -x[2], x[1]))
+        return found
+
+    columns = {}
+    for field in aliases:
+        candidates = _col_candidates(field)
+        if candidates:
+            columns[field] = candidates[0][1]
+
+    required_fields = (
+        "ctn_no", "pack_no", "colour", "keycode", "size", "unit_qty",
+        "unit_blister", "blister_qty", "qty_in_ctn", "ttl_ctn", "ttl_qty",
+        "ttl_blister", "carton_mas",
+    )
+    missing = [field for field in required_fields if field not in columns]
+    if missing:
+        readable = ", ".join(missing)
+        raise ValueError(
+            f"{ws.title}: আপনার Format-এর Header থেকে এই ঘরগুলো শনাক্ত হয়নি: "
+            f"{readable}। Header-এর লেখা ঠিক রেখে আবার Upload করুন।"
+        )
+
+    # Locate the table header row from the discovered field columns.
+    header_row_scores = {}
+    for field, col in columns.items():
+        for rr in range(1, min(ws.max_row, 80) + 1):
+            if (rr, col) in cell_text:
+                header_row_scores[rr] = header_row_scores.get(rr, 0) + 1
+    if not header_row_scores:
+        raise ValueError(f"{ws.title}: Packing List table header শনাক্ত হয়নি।")
+    header_row = max(header_row_scores, key=header_row_scores.get)
+    data_start = header_row + 1
+
+    # The TOTAL row follows the detail rows; locate it in the discovered
+    # CTN NO column rather than assuming column A.
     total_row = None
-    for row in range(44, ws.max_row + 1):
-        if "TOTAL" in str(ws.cell(row, 1).value or "").upper():
-            total_row = row
+    for rr in range(data_start, ws.max_row + 1):
+        if "TOTAL" in str(ws.cell(rr, columns["ctn_no"]).value or "").upper():
+            total_row = rr
             break
+    if total_row is None:
+        # Some templates have a separate TOTAL label in the first column.
+        for rr in range(data_start, ws.max_row + 1):
+            if any("TOTAL" in str(ws.cell(rr, cc).value or "").upper()
+                   for cc in range(1, min(ws.max_column, 5) + 1)):
+                total_row = rr
+                break
     if total_row is None:
         raise ValueError(f"{ws.title}: Summary-এর TOTAL row পাওয়া যায়নি।")
 
-    data_start = 44
     needed = len(groups)
     available = total_row - data_start
 
-    # Detect requested fields wherever they appear in the supplied worksheet.
-    # Do not assume fixed header rows (e.g. 40/41) or fixed column letters.
-    # Templates often wrap a header over multiple lines or merge header cells,
-    # so inspect every cell and a short vertical window in the same column.
-    import re
-    def _norm_header(value):
-        value = str(value or "").upper().replace("\\n", " ")
-        value = re.sub(r"[^A-Z0-9]+", "", value)
-        return value
-
-    def _find_format_field(aliases):
-        aliases = tuple(_norm_header(x) for x in aliases)
-        max_row = ws.max_row
-        max_col = ws.max_column
-        # First inspect individual cells, including merged-cell anchors.
-        for row_idx in range(1, max_row + 1):
-            for col_idx in range(1, max_col + 1):
-                cell_value = _norm_header(ws.cell(row_idx, col_idx).value)
-                if any(alias and alias in cell_value for alias in aliases):
-                    return col_idx
-        # Then inspect wrapped/split headers spanning up to four rows.
-        for col_idx in range(1, max_col + 1):
-            values = [
-                _norm_header(ws.cell(row_idx, col_idx).value)
-                for row_idx in range(1, max_row + 1)
-            ]
-            for start_idx in range(len(values)):
-                combined = "".join(values[start_idx:start_idx + 4])
-                if any(alias and alias in combined for alias in aliases):
-                    return col_idx
-        return None
-
-    ttl_blister_col = _find_format_field((
-        "TTL Blister QTY", "Total Blister QTY", "Blister Total QTY"
-    ))
-    carton_mas_col = _find_format_field((
-        "CORTON MAS", "CARTON MAS", "CARTON MEASUREMENT",
-        "CARTON MEASURE", "CORTON MEASUREMENT"
-    ))
-
-    if ttl_blister_col is None:
-        raise ValueError(
-            f"{ws.title}: আপনার Format-এর কোথাও 'TTL Blister QTY' "
-            "Header শনাক্ত হয়নি। Header-এর লেখা/বানান পরীক্ষা করুন।"
-        )
-    if carton_mas_col is None:
-        raise ValueError(
-            f"{ws.title}: আপনার Format-এর কোথাও 'CORTON MAS' "
-            "Header শনাক্ত হয়নি। Header-এর লেখা/বানান পরীক্ষা করুন।"
-        )
-
+    ttl_blister_col = columns["ttl_blister"]
+    carton_mas_col = columns["carton_mas"]
     carton_mas_value = None
     for template_row in range(data_start, total_row):
         value = ws.cell(template_row, carton_mas_col).value
@@ -382,9 +420,7 @@ def _write_sheet(ws, port, order, groups):
             carton_mas_value = value
             break
     if carton_mas_value in (None, ""):
-        # Some formats keep the measurement in the carton-measurement block
-        # above the table; take its first populated measurement value.
-        for template_row in range(32, 40):
+        for template_row in range(1, header_row):
             value = ws.cell(template_row, carton_mas_col).value
             if value not in (None, ""):
                 carton_mas_value = value
@@ -394,9 +430,9 @@ def _write_sheet(ws, port, order, groups):
     # This prevents old sample rows with mixed font sizes from leaking into output.
     template_colour_font_size = None
     for template_row in range(data_start, total_row):
-        template_colour_value = ws.cell(template_row, 7).value
+        template_colour_value = ws.cell(template_row, columns["colour"]).value
         if template_colour_value not in (None, ""):
-            template_colour_font_size = ws.cell(template_row, 7).font.sz
+            template_colour_font_size = ws.cell(template_row, columns["colour"]).font.sz
             if template_colour_font_size:
                 break
     if not template_colour_font_size:
