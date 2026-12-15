@@ -349,15 +349,23 @@ def _write_sheet(ws, port, order, groups):
         names = normalized_aliases[field]
         found = []
         for (rr, cc), val in cell_text.items():
-            if any(val == name or (len(name) >= 7 and name in val) for name in names):
+            # Exact header labels always outrank labels embedded in a
+            # combined header such as "KEY CODE SIZE".
+            if any(val == name for name in names):
+                found.append((rr, cc, 4))
+            elif any(len(name) >= 7 and name in val for name in names):
                 found.append((rr, cc, 3))
         for cc in range(1, ws.max_column + 1):
             vals = [cell_text.get((rr, cc), "") for rr in range(1, ws.max_row + 1)]
             for rr in range(1, ws.max_row + 1):
                 combined = "".join(vals[rr-1:rr+3])
                 if any(name and name in combined for name in names):
-                    found.append((rr, cc, 2))
-        return list({(rr, cc): (rr, cc, score) for rr, cc, score in found}.values())
+                    found.append((rr, cc, 1))
+        # Keep the strongest match for each coordinate.
+        strongest = {}
+        for rr, cc, score in found:
+            strongest[(rr, cc)] = max(score, strongest.get((rr, cc), 0))
+        return [(rr, cc, score) for (rr, cc), score in strongest.items()]
 
     candidates_by_field = {field: _col_candidates(field) for field in aliases}
     all_candidate_rows = sorted({
@@ -388,11 +396,24 @@ def _write_sheet(ws, port, order, groups):
 
     header_bottom = max(item[0] for _, item in best_cluster)
     columns = {}
-    for field in aliases:
+    # Do not allow two logical fields to resolve to the same physical column.
+    # This was the cause of SIZE overwriting KEY CODE in combined headers.
+    ordered_fields = (
+        "ctn_no", "pack_no", "colour", "size", "keycode", "unit_qty",
+        "unit_blister", "blister_qty", "qty_in_ctn", "ttl_ctn",
+        "ttl_blister", "carton_mas", "ttl_qty",
+    )
+    used_columns = set()
+    for field in ordered_fields:
         field_candidates = [item for name, item in best_cluster if name == field]
-        if field_candidates:
-            field_candidates.sort(key=lambda item: (-item[2], abs(item[0] - header_bottom), item[1]))
-            columns[field] = field_candidates[0][1]
+        field_candidates.sort(
+            key=lambda item: (-item[2], abs(item[0] - header_bottom), item[1])
+        )
+        for candidate in field_candidates:
+            if candidate[1] not in used_columns:
+                columns[field] = candidate[1]
+                used_columns.add(candidate[1])
+                break
 
     required_fields = (
         "ctn_no", "pack_no", "colour", "keycode", "size", "unit_qty",
