@@ -236,36 +236,45 @@ def _rule_size(value):
 
 
 def extract_carton_rules(wb):
-    """Read Blister Qty by ORDER KEYCODE + SIZE + Unit Qty; colour is deliberately ignored."""
+    """
+    Read the supplied Kmart Packing List Format by its established template layout.
+    This format's rule table uses:
+      Key Code = I, Size = J, Unit Qty = M, Blister Qty = R
+    Data starts at row 44; continuation rows may use quote marks in Key Code/Size.
+    No header/column searching and no invented carton capacity.
+    """
     keycode_values = defaultdict(list)
     generic_values = defaultdict(list)
 
+    KEYCODE_COL = 9   # I: KEY CODE
+    SIZE_COL = 10     # J: SIZE
+    UNIT_QTY_COL = 13 # M: Unit Qty
+    BLISTER_QTY_COL = 18 # R: Blister Qty
+    DATA_START_ROW = 44
+
     for ws in wb.worksheets:
-        size_col, unit_col, blister_col, header_row, _ = _find_rule_layout(ws)
-        if not all((size_col, unit_col, blister_col, header_row)):
+        if ws.max_column < BLISTER_QTY_COL or ws.max_row < DATA_START_ROW:
             continue
 
-        keycode_col = None
-        for col in range(1, ws.max_column + 1):
-            head = _norm(ws.cell(header_row, col).value) + _norm(ws.cell(header_row + 1, col).value)
-            if "KEYCODE" in head:
-                keycode_col = col
-                break
-
         prev_size = prev_unit = prev_keycode = None
-        for row in range(header_row + 2, ws.max_row + 1):
-            row_text = " ".join(str(ws.cell(row, col).value or "") for col in range(1, min(ws.max_column, 12) + 1)).upper()
-            if re.search(r"\bTOTAL\s*=", row_text):
+        found_rule_row = False
+        for row in range(DATA_START_ROW, ws.max_row + 1):
+            row_text = " ".join(
+                str(ws.cell(row, col).value or "")
+                for col in range(1, min(ws.max_column, 12) + 1)
+            ).upper()
+            if row_text.strip().startswith("TOTAL"):
                 break
 
-            raw_size = str(ws.cell(row, size_col).value or "").strip().replace('"', "")
+            raw_size = str(ws.cell(row, SIZE_COL).value or "").strip().replace('"', "")
             size = _rule_size(raw_size) or prev_size
-            unit = _num(ws.cell(row, unit_col).value) or prev_unit
-            raw_keycode = str(ws.cell(row, keycode_col).value or "").strip() if keycode_col else ""
+            unit = _num(ws.cell(row, UNIT_QTY_COL).value) or prev_unit
+
+            raw_keycode = str(ws.cell(row, KEYCODE_COL).value or "").strip()
             if raw_keycode in ('"', "''"):
                 raw_keycode = ""
             keycode = re.sub(r"\.0$", "", raw_keycode) or prev_keycode
-            blister = _num(ws.cell(row, blister_col).value)
+            blister = _num(ws.cell(row, BLISTER_QTY_COL).value)
 
             if size:
                 prev_size = size
@@ -277,17 +286,21 @@ def extract_carton_rules(wb):
             if not (size and unit > 0 and blister > 0):
                 continue
 
+            found_rule_row = True
             generic_values[(size, unit)].append(blister)
             if keycode:
                 keycode_values[(keycode, size, unit)].append(blister)
 
+        # Only use sheets containing actual rule rows. Repeated identical
+        # rules across destination sheets are consolidated by _resolve_blister_rule.
+
     if not generic_values:
         raise ValueError(
-            "আপনার আপলোড করা Packing List Format-এ SIZE, Unit Qty ও Blister Qty-এর নিয়ম শনাক্ত হয়নি।"
+            "আপনার Packing List Format-এর নির্ধারিত I/J/M/R Rule Table-এ "
+            "Size, Unit Qty ও Blister Qty পাওয়া যায়নি।"
         )
 
     return {"keycode": keycode_values, "generic": generic_values}
-
 
 def _resolve_blister_rule(rules, rec, size, unit):
     # First prefer the Order Sheet keycode + size + unit. Colour is ignored.
@@ -459,19 +472,10 @@ def _write_sheet(ws, port, order, groups):
             if not isinstance(cell, MergedCell):
                 cell.value = None
 
-    unit_col, blister_col, carton_qty_col = _find_output_rule_columns(ws, data_start)
-    if not unit_col or not blister_col or not carton_qty_col:
-        missing = []
-        if not unit_col:
-            missing.append("Unit Qty")
-        if not blister_col:
-            missing.append("Blister Qty")
-        if not carton_qty_col:
-            missing.append("Qty in CTN")
-        raise ValueError(
-            f"{ws.title}: Format-এর Header থেকে {', '.join(missing)} কলাম পাওয়া যায়নি। "
-            "Header-এর লেখা ও অবস্থান পরীক্ষা করুন।"
-        )
+    # Follow the supplied Kmart template's fixed field positions directly.
+    # Unit Qty = M, Blister Qty = R, Qty in CTN = S.
+    # Do not scan the worksheet for headers or guess alternative columns.
+    unit_col, blister_col, carton_qty_col = 13, 18, 19
 
     for i, group in enumerate(groups):
         row = data_start + i
