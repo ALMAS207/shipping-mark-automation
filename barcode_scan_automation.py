@@ -290,6 +290,14 @@ def generate_barcode_scan_outputs(pdf_upload, packing_upload, scan_upload):
                              italic=cell.font.italic, color=cell.font.color,
                              underline=cell.font.underline)
 
+    # Keep only the required report rows (cartons plus one total row).
+    # Remove unused template rows and their merged ranges so the output has no trailing blanks.
+    if scan_ws.max_row > summary_row:
+        for merged in list(scan_ws.merged_cells.ranges):
+            if merged.max_row > summary_row:
+                scan_ws.unmerge_cells(str(merged))
+        scan_ws.delete_rows(summary_row + 1, scan_ws.max_row - summary_row)
+
     if "BARCODE QC" in packing_wb.sheetnames:
         del packing_wb["BARCODE QC"]
     qc = packing_wb.create_sheet("BARCODE QC")
