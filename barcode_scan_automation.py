@@ -1,4 +1,5 @@
 import re
+import zipfile
 from io import BytesIO
 from copy import copy
 import fitz
@@ -139,6 +140,15 @@ def generate_barcode_scan_outputs(pdf_upload, packing_upload, scan_upload):
         if style and colour and (packing_ws.cell(row, columns["web"]).value is not None or row_sizes):
             data_rows.append((row, _n(style), _n(colour), row_sizes))
 
+    allowed_pairs = {(style, colour) for _, style, colour, _ in data_rows}
+    records = [item for item in records if (_n(item["style"]), _n(item["colour"])) in allowed_pairs]
+    if not records:
+        raise ValueError("এই Packing List Format-এর সঙ্গে PDF-এর কোনো Style/Colour মেলেনি।")
+    groups = {}
+    for item in records:
+        key = (_n(item["style"]), _n(item["colour"]), item["size"])
+        groups.setdefault(key, []).append(item)
+
     matched = set()
     expected_by_size = {}
     for row, style, colour, row_sizes in data_rows:
@@ -218,6 +228,23 @@ def generate_barcode_scan_outputs(pdf_upload, packing_upload, scan_upload):
                     _set_merged_safe(scan_ws, output_row, scan_columns[key_name], value)
             output_row += 1
 
+    # Explicit overall totals: one carton per PDF barcode record; PCS is the sum of PDF Qty.
+    total_cartons = len(records)
+    total_pcs = sum(int(item.get("qty", 0) or 0) for item in records)
+    summary_row = output_row
+    _copy_row_style(scan_ws, data_start, summary_row)
+    _set_merged_safe(scan_ws, summary_row, 1, "TOTAL")
+    _set_merged_safe(scan_ws, summary_row, scan_columns["carton"], total_cartons)
+    _set_merged_safe(scan_ws, summary_row, scan_columns["barcode"], "TOTAL PCS")
+    _set_merged_safe(scan_ws, summary_row, scan_columns["qty"], total_pcs)
+    for col in range(1, scan_ws.max_column + 1):
+        cell = scan_ws.cell(summary_row, col)
+        if not isinstance(cell, MergedCell):
+            cell.font = copy(cell.font)
+            cell.font = Font(name=cell.font.name, size=cell.font.sz, bold=True,
+                             italic=cell.font.italic, color=cell.font.color,
+                             underline=cell.font.underline)
+
     if "BARCODE QC" in packing_wb.sheetnames:
         del packing_wb["BARCODE QC"]
     qc = packing_wb.create_sheet("BARCODE QC")
@@ -250,25 +277,44 @@ def generate_barcode_scan_outputs(pdf_upload, packing_upload, scan_upload):
 
 def render_barcode_scan_module():
     st.markdown("### Barcode, Packing List ও Scan Report Automation")
-    left, right = st.columns(2)
-    with left:
-        pdf = st.file_uploader("Barcode PDF Upload", type=["pdf"], key="barcode_pdf_upload")
-    with right:
-        packing = st.file_uploader("Packing List Format / Workbook Upload", type=["xlsx", "xlsm"], key="barcode_pl_upload")
-    scan = st.file_uploader("Scan Report Format Excel Upload", type=["xlsx", "xlsm"], key="barcode_scan_upload")
-    st.caption("PDF-এর Style, Colour, Size, Barcode, N.W. ও G.W. অনুযায়ী Web Pack Number এবং Scan Report তৈরি হবে। Carton count PDF থেকে dynamic হবে।")
+    pdf = st.file_uploader("Barcode PDF Upload", type=["pdf"], key="barcode_pdf_upload")
+    packing_files = st.file_uploader(
+        "এক বা একাধিক Packing List Format / Workbook Upload করুন",
+        type=["xlsx", "xlsm"], accept_multiple_files=True, key="barcode_pl_upload"
+    )
+    scan_files = st.file_uploader(
+        "এক বা একাধিক Scan Report Format Excel Upload করুন",
+        type=["xlsx", "xlsm"], accept_multiple_files=True, key="barcode_scan_upload"
+    )
+    st.caption("একটি PDF-এ একাধিক Style থাকলে সব Style আলাদা করে শনাক্ত হবে। একাধিক Packing List দিলে প্রতিটি ফাইলের Style/Colour অনুযায়ী PDF record filter করে সংশ্লিষ্ট Scan Report তৈরি হবে।")
     if st.button("Barcode দিয়ে Packing List ও Scan Report তৈরি করুন", type="primary", use_container_width=True, key="barcode_scan_generate"):
-        if not all([pdf, packing, scan]):
-            st.error("PDF, Packing List Excel ও Scan Report Excel—তিনটি ফাইলই দিন।")
+        if not pdf or not packing_files or not scan_files:
+            st.error("PDF, অন্তত একটি Packing List Excel এবং অন্তত একটি Scan Report Excel দিন।")
+        elif len(scan_files) not in (1, len(packing_files)):
+            st.error("Scan Report Format-এর সংখ্যা ১টি অথবা Packing List Format-এর সংখ্যার সমান হতে হবে।")
         else:
             try:
-                with st.spinner("PDF-এর Barcode, Size ও Weight মিলিয়ে ফাইল তৈরি হচ্ছে..."):
-                    packing_bytes, scan_bytes, records = generate_barcode_scan_outputs(pdf, packing, scan)
-                st.success(f"তৈরি হয়েছে: {len(records)}টি Barcode | {len(set(x['size'] for x in records))}টি Size")
-                col1, col2 = st.columns(2)
-                with col1:
-                    st.download_button("Packing List Download", packing_bytes, "Packing_List_Barcode_Updated.xlsx", mime="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet")
-                with col2:
-                    st.download_button("Scan Report Download", scan_bytes, "Scan_Report_Updated.xlsx", mime="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet")
+                with st.spinner("সব Style ও Format মিলিয়ে ফাইল তৈরি হচ্ছে..."):
+                    outputs = []
+                    for index, packing in enumerate(packing_files):
+                        scan = scan_files[0] if len(scan_files) == 1 else scan_files[index]
+                        packing_bytes, scan_bytes, records = generate_barcode_scan_outputs(pdf, packing, scan)
+                        stem = re.sub(r"[^A-Za-z0-9_-]+", "_", packing.name.rsplit(".", 1)[0]).strip("_") or f"Style_{index+1}"
+                        outputs.append((f"{stem}_Packing_List.xlsx", packing_bytes))
+                        outputs.append((f"{stem}_Scan_Report.xlsx", scan_bytes))
+                    if len(outputs) == 2:
+                        st.success("Packing List ও Scan Report তৈরি হয়েছে।")
+                        col1, col2 = st.columns(2)
+                        with col1:
+                            st.download_button("Packing List Download", outputs[0][1], outputs[0][0], mime="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet")
+                        with col2:
+                            st.download_button("Scan Report Download", outputs[1][1], outputs[1][0], mime="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet")
+                    else:
+                        archive = BytesIO()
+                        with zipfile.ZipFile(archive, "w", zipfile.ZIP_DEFLATED) as bundle:
+                            for filename, payload in outputs:
+                                bundle.writestr(filename, payload)
+                        st.success(f"{len(packing_files)}টি Packing List Format-এর জন্য {len(outputs)}টি Excel ফাইল তৈরি হয়েছে।")
+                        st.download_button("সব Packing List ও Scan Report ZIP Download", archive.getvalue(), "Packing_List_and_Scan_Reports.zip", mime="application/zip")
             except Exception as exc:
                 st.error(f"তৈরি করা যায়নি: {exc}")
