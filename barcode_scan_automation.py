@@ -1,0 +1,256 @@
+import re
+from io import BytesIO
+from copy import copy
+import fitz
+import streamlit as st
+from openpyxl import load_workbook
+from openpyxl.styles import Font, PatternFill
+from openpyxl.cell.cell import MergedCell
+
+
+def _n(v):
+    return re.sub(r"[^A-Z0-9]", "", str(v or "").upper())
+
+
+def _size(v):
+    return re.sub(r"\.0+$", "", str(v or "").strip().upper())
+
+
+def _last4(code):
+    return str(code)[-4:]
+
+
+def parse_barcode_pdf(upload):
+    doc = fitz.open(stream=upload.getvalue(), filetype="pdf")
+    records = []
+    for page_no, page in enumerate(doc, 1):
+        raw = re.sub(r"\s+", " ", page.get_text("text")).strip()
+        if not raw:
+            continue
+        def get(pattern):
+            match = re.search(pattern, raw, re.I)
+            return match.group(1).strip() if match else ""
+        record = {
+            "page": page_no,
+            "order": get(r"^([A-Z0-9-]+)\s+[A-Z0-9-]+\s+\d+"),
+            "style": get(r"\bSTYLE\s*:\s*([A-Z0-9-]+)"),
+            "colour": get(r"\bCOLOU?R\s*:\s*(.*?)\s+SIZE\s*:"),
+            "size": _size(get(r"\bSIZE\s*:\s*([A-Z0-9]+)")),
+            "qty": get(r"\bQTY\s*:\s*([\d,]+)"),
+            "nw": get(r"\bN\.?\s*W\.?\s*:\s*([\d.]+)"),
+            "gw": get(r"\bG\.?\s*W\.?\s*:\s*([\d.]+)"),
+            "barcode": get(r"(?<!\d)(\d{12,18})(?!\d)"),
+        }
+        if not all(record[k] for k in ("style", "colour", "size", "qty", "nw", "gw", "barcode")):
+            continue
+        record["qty"] = int(record["qty"].replace(",", ""))
+        record["nw"] = float(record["nw"])
+        record["gw"] = float(record["gw"])
+        records.append(record)
+    doc.close()
+    if not records:
+        raise ValueError("PDF থেকে Style, Colour, Size, Qty, N.W., G.W. ও Barcode শনাক্ত করা যায়নি।")
+    seen = set()
+    for record in records:
+        if record["barcode"] in seen:
+            raise ValueError(f"PDF-এ Duplicate Barcode পাওয়া গেছে: {record['barcode']}")
+        seen.add(record["barcode"])
+    if len({_n(x["style"]) for x in records}) != 1:
+        raise ValueError("একটি PDF-এ একাধিক Style পাওয়া গেছে; আলাদা PDF দিন।")
+    return records
+
+
+def _header_map(ws, row, aliases):
+    found = {}
+    for col in range(1, ws.max_column + 1):
+        key = _n(ws.cell(row, col).value)
+        for name, values in aliases.items():
+            if key in {_n(value) for value in values}:
+                found[name] = col
+    return found
+
+
+def _find_header(ws, required):
+    for row in range(1, min(ws.max_row, 40) + 1):
+        found = _header_map(ws, row, required)
+        if len(found) == len(required):
+            return row, found
+    raise ValueError(f"{ws.title}: প্রয়োজনীয় Header শনাক্ত করা যায়নি।")
+
+
+def _copy_row_style(ws, source_row, target_row):
+    for col in range(1, ws.max_column + 1):
+        source, target = ws.cell(source_row, col), ws.cell(target_row, col)
+        if isinstance(source, MergedCell) or isinstance(target, MergedCell):
+            continue
+        if source.has_style:
+            target._style = copy(source._style)
+    if source_row in ws.row_dimensions:
+        ws.row_dimensions[target_row].height = ws.row_dimensions[source_row].height
+
+
+def _set_merged_safe(ws, row, col, value):
+    cell = ws.cell(row, col)
+    if isinstance(cell, MergedCell):
+        for merged in ws.merged_cells.ranges:
+            if merged.min_row <= row <= merged.max_row and merged.min_col <= col <= merged.max_col:
+                cell = ws.cell(merged.min_row, merged.min_col)
+                break
+    cell.value = value
+
+
+def generate_barcode_scan_outputs(pdf_upload, packing_upload, scan_upload):
+    records = parse_barcode_pdf(pdf_upload)
+    groups = {}
+    for item in records:
+        key = (_n(item["style"]), _n(item["colour"]), item["size"])
+        groups.setdefault(key, []).append(item)
+
+    packing_wb = load_workbook(BytesIO(packing_upload.getvalue()))
+    packing_ws = packing_wb.active
+    header_row, columns = _find_header(packing_ws, {
+        "style": ["Style No", "Style"], "colour": ["Color", "Colour"],
+        "web": ["Web pack number"], "size": ["SIZE"],
+        "nw": ["N.W", "Net Weight"], "gw": ["G.W", "Gross Weight"],
+    })
+
+    size_columns = {}
+    for row in range(header_row, min(packing_ws.max_row, header_row + 4) + 1):
+        for col in range(1, packing_ws.max_column + 1):
+            value = _size(packing_ws.cell(row, col).value)
+            if value in {"XXS", "XS", "S", "M", "L", "XL", "XXL", "2XL", "3XL", "4XL", "5XL", "6XL"}:
+                size_columns[value] = col
+
+    data_rows = []
+    previous_style = previous_colour = ""
+    for row in range(header_row + 1, packing_ws.max_row + 1):
+        style = packing_ws.cell(row, columns["style"]).value or previous_style
+        colour = packing_ws.cell(row, columns["colour"]).value or previous_colour
+        if style:
+            previous_style = style
+        if colour:
+            previous_colour = colour
+        row_text = " ".join(str(packing_ws.cell(row, col).value or "") for col in range(1, min(packing_ws.max_column, 12) + 1)).upper()
+        if "TOTAL" in row_text:
+            continue
+        row_sizes = [
+            size for size, col in size_columns.items()
+            if packing_ws.cell(row, col).value not in (None, 0, "", "=0")
+        ]
+        if style and colour and (packing_ws.cell(row, columns["web"]).value is not None or row_sizes):
+            data_rows.append((row, _n(style), _n(colour), row_sizes))
+
+    matched = set()
+    expected_cartons = {}
+    for row, style, colour, row_sizes in data_rows:
+        for (key_style, key_colour, size), items in groups.items():
+            if style == key_style and colour == key_colour and (not row_sizes or size in row_sizes):
+                matched.add((key_style, key_colour, size))
+                _set_merged_safe(packing_ws, row, columns["web"], ", ".join(_last4(x["barcode"]) for x in items))
+                _set_merged_safe(packing_ws, row, columns["nw"], items[0]["nw"])
+                _set_merged_safe(packing_ws, row, columns["gw"], items[0]["gw"])
+                expected_cartons[size] = len(items)
+    missing = [key[2] for key in groups if key not in matched]
+    if missing:
+        raise ValueError("Packing List-এ PDF-এর Style/Colour/Size row পাওয়া যায়নি: " + ", ".join(missing))
+
+    scan_wb = load_workbook(BytesIO(scan_upload.getvalue()))
+    scan_ws = scan_wb.active
+    aliases = {
+        "order": ["Order"], "style": ["Style"], "colour": ["Color", "Colour"],
+        "carton": ["Carton number", "Carton No"], "size": ["Size"],
+        "barcode": ["NVE(carotn sticker barcode)", "NVE", "Barcode"],
+        "qty": ["Qty Per Carton"],
+    }
+    # The supplied report has a two-row merged header (rows 3–4) and data starts at row 5.
+    scan_header_row = 3
+    scan_columns = {"order": 1, "style": 2, "colour": 3, "carton": 4, "of": 5, "size": 6, "barcode": 7, "qty": 8}
+    try:
+        found_row, found_columns = _find_header(scan_ws, aliases)
+        if found_row != 3:
+            scan_header_row, scan_columns = found_row, {**found_columns, "of": 5}
+    except ValueError:
+        pass
+
+    data_start = scan_header_row + 1
+    for merged in scan_ws.merged_cells.ranges:
+        if merged.min_row <= scan_header_row <= merged.max_row:
+            data_start = max(data_start, merged.max_row + 1)
+
+    for row in range(data_start, scan_ws.max_row + 1):
+        for col in range(1, scan_ws.max_column + 1):
+            cell = scan_ws.cell(row, col)
+            if not isinstance(cell, MergedCell):
+                cell.value = None
+
+    by_size = {}
+    for item in records:
+        by_size.setdefault(item["size"], []).append(item)
+    size_order = {"XXS": 0, "XS": 1, "S": 2, "M": 3, "L": 4, "XL": 5, "XXL": 6, "2XL": 6, "3XL": 7, "4XL": 8, "5XL": 9, "6XL": 10}
+    order_no = records[0].get("order", "")
+    output_row = data_start
+    for size in sorted(by_size, key=lambda value: size_order.get(value, 99)):
+        items = by_size[size]
+        total = len(items)
+        for index, item in enumerate(items, 1):
+            if output_row > data_start:
+                _copy_row_style(scan_ws, data_start, output_row)
+            values = {
+                "order": order_no if index == 1 and output_row == data_start else None,
+                "style": item["style"], "colour": item["colour"] if output_row == data_start else None,
+                "carton": f"{index:02d}", "of": f"OF {total:02d}",
+                "size": item["size"], "barcode": item["barcode"], "qty": item["qty"],
+            }
+            for key, value in values.items():
+                if key in scan_columns and value is not None:
+                    cell = scan_ws.cell(output_row, scan_columns[key])
+                    if not isinstance(cell, MergedCell):
+                        cell.value = value
+            output_row += 1
+
+    if "BARCODE QC" in packing_wb.sheetnames:
+        del packing_wb["BARCODE QC"]
+    qc = packing_wb.create_sheet("BARCODE QC")
+    qc.append(["পরীক্ষার বিষয়", "অবস্থা", "বিস্তারিত"])
+    qc.append(["PDF Barcode", "PASS", f"{len(records)}টি Barcode শনাক্ত হয়েছে"])
+    qc.append(["Duplicate Barcode", "PASS", "কোনো Duplicate Barcode পাওয়া যায়নি"])
+    qc.append(["Style", "PASS", records[0]["style"]])
+    for size in sorted(by_size, key=lambda value: size_order.get(value, 99)):
+        qc.append([f"{size} Carton", "PASS", f"{len(by_size[size])}টি Barcode / Carton"])
+    for cell in qc[1]:
+        cell.font = Font(bold=True, color="FFFFFF")
+        cell.fill = PatternFill("solid", fgColor="1F4E78")
+    for col, width in {"A": 30, "B": 16, "C": 65}.items():
+        qc.column_dimensions[col].width = width
+
+    packing_output = BytesIO()
+    packing_wb.save(packing_output)
+    scan_output = BytesIO()
+    scan_wb.save(scan_output)
+    return packing_output.getvalue(), scan_output.getvalue(), records
+
+
+def render_barcode_scan_module():
+    st.markdown("### Barcode, Packing List ও Scan Report Automation")
+    left, right = st.columns(2)
+    with left:
+        pdf = st.file_uploader("Barcode PDF Upload", type=["pdf"], key="barcode_pdf_upload")
+    with right:
+        packing = st.file_uploader("Packing List Format / Workbook Upload", type=["xlsx", "xlsm"], key="barcode_pl_upload")
+    scan = st.file_uploader("Scan Report Format Excel Upload", type=["xlsx", "xlsm"], key="barcode_scan_upload")
+    st.caption("PDF-এর Style, Colour, Size, Barcode, N.W. ও G.W. অনুযায়ী Web Pack Number এবং Scan Report তৈরি হবে। Carton count PDF থেকে dynamic হবে।")
+    if st.button("Barcode দিয়ে Packing List ও Scan Report তৈরি করুন", type="primary", use_container_width=True, key="barcode_scan_generate"):
+        if not all([pdf, packing, scan]):
+            st.error("PDF, Packing List Excel ও Scan Report Excel—তিনটি ফাইলই দিন।")
+        else:
+            try:
+                with st.spinner("PDF-এর Barcode, Size ও Weight মিলিয়ে ফাইল তৈরি হচ্ছে..."):
+                    packing_bytes, scan_bytes, records = generate_barcode_scan_outputs(pdf, packing, scan)
+                st.success(f"তৈরি হয়েছে: {len(records)}টি Barcode | {len(set(x['size'] for x in records))}টি Size")
+                col1, col2 = st.columns(2)
+                with col1:
+                    st.download_button("Packing List Download", packing_bytes, "Packing_List_Barcode_Updated.xlsx", mime="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet")
+                with col2:
+                    st.download_button("Scan Report Download", scan_bytes, "Scan_Report_Updated.xlsx", mime="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet")
+            except Exception as exc:
+                st.error(f"তৈরি করা যায়নি: {exc}")
