@@ -114,6 +114,7 @@ def generate_barcode_scan_outputs(pdf_upload, packing_upload, scan_upload):
         "nw": ["N.W", "Net Weight"], "gw": ["G.W", "Gross Weight"],
     })
 
+    carton_header = _header_map(packing_ws, header_row, {"cartons": ["Total Carton", "Total Cartons", "Carton Count", "TTL CTN"]}).get("cartons")
     size_columns = {}
     for row in range(header_row, min(packing_ws.max_row, header_row + 4) + 1):
         for col in range(1, packing_ws.max_column + 1):
@@ -149,7 +150,12 @@ def generate_barcode_scan_outputs(pdf_upload, packing_upload, scan_upload):
                 _set_merged_safe(packing_ws, row, columns["web"], ", ".join(_last4(x["barcode"]) for x in items))
                 _set_merged_safe(packing_ws, row, columns["nw"], items[0]["nw"])
                 _set_merged_safe(packing_ws, row, columns["gw"], items[0]["gw"])
-                expected_cartons[size] = len(items)
+                if carton_header and row_sizes:
+                    raw_count = packing_ws.cell(row, carton_header).value
+                    try:
+                        expected_by_size[size] = int(float(raw_count))
+                    except (TypeError, ValueError):
+                        pass
     missing = [key[2] for key in groups if key not in matched]
     if missing:
         raise ValueError("Packing List-এ PDF-এর Style/Colour/Size row পাওয়া যায়নি: " + ", ".join(missing))
@@ -216,7 +222,15 @@ def generate_barcode_scan_outputs(pdf_upload, packing_upload, scan_upload):
     qc.append(["Duplicate Barcode", "PASS", "কোনো Duplicate Barcode পাওয়া যায়নি"])
     qc.append(["Style", "PASS", records[0]["style"]])
     for size in sorted(by_size, key=lambda value: size_order.get(value, 99)):
-        qc.append([f"{size} Carton", "PASS", f"{len(by_size[size])}টি Barcode / Carton"])
+        actual = len(by_size[size])
+        expected = expected_by_size.get(size)
+        status = "PASS" if expected is None or expected == actual else "REVIEW"
+        detail = f"PDF Barcode: {actual}টি"
+        if expected is not None:
+            detail += f"; Packing List Carton: {expected}টি"
+            if expected != actual:
+                detail += "; সংখ্যা মেলেনি—PDF-এর সব Barcode রাখা হয়েছে, হাতে যাচাই করুন"
+        qc.append([f"{size} Carton", status, detail])
     for cell in qc[1]:
         cell.font = Font(bold=True, color="FFFFFF")
         cell.fill = PatternFill("solid", fgColor="1F4E78")
