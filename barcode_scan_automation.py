@@ -47,8 +47,8 @@ def parse_barcode_pdf(upload):
         colour_vals = next_value("(?:COLOR|COLOUR)", ("SIZE",))
         size_vals = next_value("SIZE", ("QTY",))
         qty_vals = next_value("QTY", ("DATE",))
-        nw_vals = next_value("N\\.?\\s*W\\.?", ("G\\.?\\s*W\\.?",))
-        gw_vals = next_value("G\\.?\\s*W\\.?", ("MEAS",))
+        nw_vals = next_value(r"N\.?\s*W\.?", (r"G\.?\s*W\.?",))
+        gw_vals = next_value(r"G\.?\s*W\.?", ("MEAS",))
         barcode_match = re.search(r"(?<!\d)(\d{12,18})(?!\d)", "\n".join(lines))
         sizes = [_size(x) for x in size_vals if re.fullmatch(r"[A-Z0-9]+", x, re.I)]
         quantities = []
