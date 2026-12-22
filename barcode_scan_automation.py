@@ -142,7 +142,7 @@ def generate_barcode_scan_outputs(pdf_upload, packing_upload, scan_upload):
             data_rows.append((row, _n(style), _n(colour), row_sizes))
 
     matched = set()
-    expected_cartons = {}
+    expected_by_size = {}
     for row, style, colour, row_sizes in data_rows:
         for (key_style, key_colour, size), items in groups.items():
             if style == key_style and colour == key_colour and (not row_sizes or size in row_sizes):
