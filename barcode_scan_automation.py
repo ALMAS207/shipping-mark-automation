@@ -55,8 +55,6 @@ def parse_barcode_pdf(upload):
         if record["barcode"] in seen:
             raise ValueError(f"PDF-এ Duplicate Barcode পাওয়া গেছে: {record['barcode']}")
         seen.add(record["barcode"])
-    if len({_n(x["style"]) for x in records}) != 1:
-        raise ValueError("একটি PDF-এ একাধিক Style পাওয়া গেছে; আলাদা PDF দিন।")
     return records
 
 
@@ -153,12 +151,12 @@ def generate_barcode_scan_outputs(pdf_upload, packing_upload, scan_upload):
                 if carton_header and row_sizes:
                     raw_count = packing_ws.cell(row, carton_header).value
                     try:
-                        expected_by_size[size] = int(float(raw_count))
+                        expected_by_size[(style, colour, size)] = int(float(raw_count))
                     except (TypeError, ValueError):
                         pass
-    missing = [key[2] for key in groups if key not in matched]
+    missing = [f"{key[0]} / {key[1]} / {key[2]}" for key in groups if key not in matched]
     if missing:
-        raise ValueError("Packing List-এ PDF-এর Style/Colour/Size row পাওয়া যায়নি: " + ", ".join(missing))
+        raise ValueError("Packing List-এ PDF-এর Style/Colour/Size row পাওয়া যায়নি: " + "; ".join(missing))
 
     scan_wb = load_workbook(BytesIO(scan_upload.getvalue()))
     scan_ws = scan_wb.active
@@ -189,27 +187,31 @@ def generate_barcode_scan_outputs(pdf_upload, packing_upload, scan_upload):
             if not isinstance(cell, MergedCell):
                 cell.value = None
 
-    by_size = {}
-    for item in records:
-        by_size.setdefault(item["size"], []).append(item)
     size_order = {"XXS": 0, "XS": 1, "S": 2, "M": 3, "L": 4, "XL": 5, "XXL": 6, "2XL": 6, "3XL": 7, "4XL": 8, "5XL": 9, "6XL": 10}
-    order_no = records[0].get("order", "")
+    scan_groups = {}
+    for item in records:
+        key = (_n(item.get("order", "")), _n(item["style"]), _n(item["colour"]), item["size"])
+        scan_groups.setdefault(key, []).append(item)
     output_row = data_start
-    for size in sorted(by_size, key=lambda value: size_order.get(value, 99)):
-        items = by_size[size]
+    for key in sorted(scan_groups, key=lambda k: (k[0], k[1], k[2], size_order.get(k[3], 99), k[3])):
+        items = scan_groups[key]
         total = len(items)
         for index, item in enumerate(items, 1):
             if output_row > data_start:
                 _copy_row_style(scan_ws, data_start, output_row)
             values = {
-                "order": order_no if index == 1 and output_row == data_start else None,
-                "style": item["style"], "colour": item["colour"] if output_row == data_start else None,
-                "carton": f"{index:02d}", "of": f"OF {total:02d}",
-                "size": item["size"], "barcode": item["barcode"], "qty": item["qty"],
+                "order": item.get("order", ""),
+                "style": item["style"],
+                "colour": item["colour"],
+                "carton": f"{index:02d}",
+                "of": f"OF {total:02d}",
+                "size": item["size"],
+                "barcode": item["barcode"],
+                "qty": item["qty"],
             }
-            for key, value in values.items():
-                if key in scan_columns and value is not None:
-                    cell = scan_ws.cell(output_row, scan_columns[key])
+            for key_name, value in values.items():
+                if key_name in scan_columns and value is not None:
+                    cell = scan_ws.cell(output_row, scan_columns[key_name])
                     if not isinstance(cell, MergedCell):
                         cell.value = value
             output_row += 1
@@ -221,16 +223,16 @@ def generate_barcode_scan_outputs(pdf_upload, packing_upload, scan_upload):
     qc.append(["PDF Barcode", "PASS", f"{len(records)}টি Barcode শনাক্ত হয়েছে"])
     qc.append(["Duplicate Barcode", "PASS", "কোনো Duplicate Barcode পাওয়া যায়নি"])
     qc.append(["Style", "PASS", records[0]["style"]])
-    for size in sorted(by_size, key=lambda value: size_order.get(value, 99)):
-        actual = len(by_size[size])
-        expected = expected_by_size.get(size)
+    for (style, colour, size), items in sorted(groups.items(), key=lambda x: (x[0][0], x[0][1], size_order.get(x[0][2], 99), x[0][2])):
+        actual = len(items)
+        expected = expected_by_size.get((style, colour, size))
         status = "PASS" if expected is None or expected == actual else "REVIEW"
-        detail = f"PDF Barcode: {actual}টি"
+        detail = f"Style: {items[0]['style']}; Colour: {items[0]['colour']}; PDF Barcode: {actual}টি"
         if expected is not None:
             detail += f"; Packing List Carton: {expected}টি"
             if expected != actual:
                 detail += "; সংখ্যা মেলেনি—PDF-এর সব Barcode রাখা হয়েছে, হাতে যাচাই করুন"
-        qc.append([f"{size} Carton", status, detail])
+        qc.append([f"{items[0]['style']} / {items[0]['colour']} / {size}", status, detail])
     for cell in qc[1]:
         cell.font = Font(bold=True, color="FFFFFF")
         cell.fill = PatternFill("solid", fgColor="1F4E78")
