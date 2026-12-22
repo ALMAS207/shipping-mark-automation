@@ -25,29 +25,49 @@ def parse_barcode_pdf(upload):
     doc = fitz.open(stream=upload.getvalue(), filetype="pdf")
     records = []
     for page_no, page in enumerate(doc, 1):
-        raw = re.sub(r"\s+", " ", page.get_text("text")).strip()
-        if not raw:
+        lines = [re.sub(r"\s+", " ", x).strip() for x in page.get_text("text").splitlines() if x.strip()]
+        if not lines:
             continue
-        def get(pattern):
-            match = re.search(pattern, raw, re.I)
-            return match.group(1).strip() if match else ""
-        record = {
-            "page": page_no,
-            "order": get(r"^([A-Z0-9-]+)\s+[A-Z0-9-]+\s+\d+"),
-            "style": get(r"\bSTYLE\s*:\s*([A-Z0-9-]+)"),
-            "colour": get(r"\bCOLOU?R\s*:\s*(.*?)\s+SIZE\s*:"),
-            "size": _size(get(r"\bSIZE\s*:\s*([A-Z0-9]+)")),
-            "qty": get(r"\bQTY\s*:\s*([\d,]+)"),
-            "nw": get(r"\bN\.?\s*W\.?\s*:\s*([\d.]+)"),
-            "gw": get(r"\bG\.?\s*W\.?\s*:\s*([\d.]+)"),
-            "barcode": get(r"(?<!\d)(\d{12,18})(?!\d)"),
-        }
-        if not all(record[k] for k in ("style", "colour", "size", "qty", "nw", "gw", "barcode")):
+
+        def next_value(label, stop_labels=()):
+            try:
+                i = next(i for i, line in enumerate(lines) if re.fullmatch(label + r"\s*:?", line, re.I))
+            except StopIteration:
+                return ""
+            vals = []
+            for line in lines[i + 1:]:
+                if any(re.fullmatch(x + r"\s*:?", line, re.I) for x in stop_labels):
+                    break
+                vals.append(line)
+            return vals
+
+        first = lines[0]
+        order_match = re.match(r"([A-Z0-9-]+)", first, re.I)
+        style_vals = next_value("STYLE", ("COLOR", "COLOUR"))
+        colour_vals = next_value("COLOR|COLOUR", ("SIZE",))
+        size_vals = next_value("SIZE", ("QTY",))
+        qty_vals = next_value("QTY", ("DATE",))
+        nw_vals = next_value("N\\.?\\s*W\\.?", ("G\\.?\\s*W\\.?",))
+        gw_vals = next_value("G\\.?\\s*W\\.?", ("MEAS",))
+        barcode_match = re.search(r"(?<!\d)(\d{12,18})(?!\d)", "\n".join(lines))
+        sizes = [_size(x) for x in size_vals if re.fullmatch(r"[A-Z0-9]+", x, re.I)]
+        quantities = []
+        for x in qty_vals:
+            m = re.search(r"[\d,]+", x)
+            if m:
+                quantities.append(int(m.group(0).replace(",", "")))
+        if not all([order_match, style_vals, colour_vals, sizes, quantities, nw_vals, gw_vals, barcode_match]):
             continue
-        record["qty"] = int(record["qty"].replace(",", ""))
-        record["nw"] = float(record["nw"])
-        record["gw"] = float(record["gw"])
-        records.append(record)
+        qty = sum(quantities)
+        records.append({
+            "page": page_no, "order": order_match.group(1),
+            "style": style_vals[0], "colour": colour_vals[0],
+            "size": ", ".join(sizes), "sizes": sizes,
+            "size_qty": dict(zip(sizes, quantities)),
+            "qty": qty, "nw": float(re.search(r"[\d.]+", nw_vals[0]).group(0)),
+            "gw": float(re.search(r"[\d.]+", gw_vals[0]).group(0)),
+            "barcode": barcode_match.group(1),
+        })
     doc.close()
     if not records:
         raise ValueError("PDF থেকে Style, Colour, Size, Qty, N.W., G.W. ও Barcode শনাক্ত করা যায়নি।")
@@ -57,7 +77,6 @@ def parse_barcode_pdf(upload):
             raise ValueError(f"PDF-এ Duplicate Barcode পাওয়া গেছে: {record['barcode']}")
         seen.add(record["barcode"])
     return records
-
 
 def _header_map(ws, row, aliases):
     found = {}
@@ -152,19 +171,29 @@ def generate_barcode_scan_outputs(pdf_upload, packing_upload, scan_upload):
     matched = set()
     expected_by_size = {}
     for row, style, colour, row_sizes in data_rows:
-        for (key_style, key_colour, size), items in groups.items():
-            if style == key_style and colour == key_colour and (not row_sizes or size in row_sizes):
-                matched.add((key_style, key_colour, size))
-                _set_merged_safe(packing_ws, row, columns["web"], ", ".join(_last4(x["barcode"]) for x in items))
-                _set_merged_safe(packing_ws, row, columns["nw"], items[0]["nw"])
-                _set_merged_safe(packing_ws, row, columns["gw"], items[0]["gw"])
-                if carton_header and row_sizes:
-                    raw_count = packing_ws.cell(row, carton_header).value
-                    try:
-                        expected_by_size[(style, colour, size)] = int(float(raw_count))
-                    except (TypeError, ValueError):
-                        pass
-    missing = [f"{key[0]} / {key[1]} / {key[2]}" for key in groups if key not in matched]
+        row_items = [
+            item for item in records
+            if _n(item["style"]) == style and _n(item["colour"]) == colour
+            and set(item.get("sizes", [item["size"]])).intersection(row_sizes)
+        ]
+        if not row_items:
+            continue
+        # A mixed-carton PDF page has several sizes but only one barcode:
+        # write that barcode once into the matching mixed-carton row.
+        barcode_text = ", ".join(_last4(item["barcode"]) for item in row_items)
+        _set_merged_safe(packing_ws, row, columns["web"], barcode_text)
+        _set_merged_safe(packing_ws, row, columns["nw"], row_items[0]["nw"])
+        _set_merged_safe(packing_ws, row, columns["gw"], row_items[0]["gw"])
+        for item in row_items:
+            for size in set(item.get("sizes", [item["size"]])).intersection(row_sizes):
+                matched.add((_n(item["style"]), _n(item["colour"]), size))
+                expected_by_size[(_n(item["style"]), _n(item["colour"]), size)] = 1
+    missing = [
+        f"{key[0]} / {key[1]} / {key[2]}"
+        for key in groups if not set(key[2].split(", ")).issubset(
+            {s for r, st, co, sizes in data_rows if st == key[0] and co == key[1] for s in sizes}
+        )
+    ]
     if missing:
         raise ValueError("Packing List-এ PDF-এর Style/Colour/Size row পাওয়া যায়নি: " + "; ".join(missing))
 
@@ -202,13 +231,25 @@ def generate_barcode_scan_outputs(pdf_upload, packing_upload, scan_upload):
                 cell.value = None
 
     size_order = {"XXS": 0, "XS": 1, "S": 2, "M": 3, "L": 4, "XL": 5, "XXL": 6, "2XL": 6, "3XL": 7, "4XL": 8, "5XL": 9, "6XL": 10}
-    scan_groups = {}
+    # Refresh stale title fields in the supplied Scan Report template.
+    pdf_orders = sorted({item["order"] for item in records})
+    pdf_styles = sorted({item["style"] for item in records})
+    for row in scan_ws.iter_rows():
+        for cell in row:
+            if isinstance(cell, MergedCell) or not isinstance(cell.value, str):
+                continue
+            if re.match(r"^\s*Order\s*:", cell.value, re.I):
+                cell.value = "Order:-" + ", ".join(pdf_orders)
+            elif re.match(r"^\s*Style\s*:", cell.value, re.I):
+                cell.value = "Style:" + ", ".join(pdf_styles)
+
+    # One scan-report line per physical carton/barcode, not one line per size.
+    carton_groups = {}
     for item in records:
-        key = (_n(item.get("order", "")), _n(item["style"]), _n(item["colour"]), item["size"])
-        scan_groups.setdefault(key, []).append(item)
+        carton_groups.setdefault((_n(item["order"]), _n(item["style"]), _n(item["colour"])), []).append(item)
     output_row = data_start
-    for key in sorted(scan_groups, key=lambda k: (k[0], k[1], k[2], size_order.get(k[3], 99), k[3])):
-        items = scan_groups[key]
+    for group_key in sorted(carton_groups):
+        items = sorted(carton_groups[group_key], key=lambda x: x["page"])
         total = len(items)
         for index, item in enumerate(items, 1):
             if output_row > data_start:
@@ -219,7 +260,7 @@ def generate_barcode_scan_outputs(pdf_upload, packing_upload, scan_upload):
                 "colour": item["colour"],
                 "carton": f"{index:02d}",
                 "of": f"OF {total:02d}",
-                "size": item["size"],
+                "size": ", ".join(item.get("sizes", [item["size"]])),
                 "barcode": item["barcode"],
                 "qty": item["qty"],
             }
