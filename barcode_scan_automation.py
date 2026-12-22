@@ -247,10 +247,17 @@ def generate_barcode_scan_outputs(pdf_upload, packing_upload, scan_upload):
             elif re.match(r"^\s*Style\s*:", cell.value, re.I):
                 cell.value = "Style:" + ", ".join(pdf_styles)
 
-    # One scan-report line per physical carton/barcode, not one line per size.
+    # Number cartons separately within each size composition:
+    # e.g. five S cartons => 01 OF 05 ... 05 OF 05;
+    # a loose/single-size or mixed-size carton on its own => 01 OF 01.
     carton_groups = {}
     for item in records:
-        carton_groups.setdefault((_n(item["order"]), _n(item["style"]), _n(item["colour"])), []).append(item)
+        size_signature = tuple(sorted(
+            set(item.get("sizes", [item["size"]])),
+            key=lambda s: (size_order.get(s, 99), s)
+        ))
+        key = (_n(item["order"]), _n(item["style"]), _n(item["colour"]), size_signature)
+        carton_groups.setdefault(key, []).append(item)
     output_row = data_start
     for group_key in sorted(carton_groups):
         items = sorted(carton_groups[group_key], key=lambda x: x["page"])
