@@ -175,6 +175,10 @@ def generate_barcode_scan_outputs(pdf_upload, packing_upload, scan_upload):
             scan_header_row, scan_columns = found_row, {**found_columns, "of": 5}
     except ValueError:
         pass
+    total_ctn_col = _header_map(scan_ws, scan_header_row, {
+        "of": ["OF", "Total CTN", "Total Carton", "Total Cartons", "Total Carton No"]
+    }).get("of", scan_columns.get("of", 5))
+    scan_columns["of"] = total_ctn_col
 
     data_start = scan_header_row + 1
     for merged in scan_ws.merged_cells.ranges:
@@ -211,9 +215,7 @@ def generate_barcode_scan_outputs(pdf_upload, packing_upload, scan_upload):
             }
             for key_name, value in values.items():
                 if key_name in scan_columns and value is not None:
-                    cell = scan_ws.cell(output_row, scan_columns[key_name])
-                    if not isinstance(cell, MergedCell):
-                        cell.value = value
+                    _set_merged_safe(scan_ws, output_row, scan_columns[key_name], value)
             output_row += 1
 
     if "BARCODE QC" in packing_wb.sheetnames:
