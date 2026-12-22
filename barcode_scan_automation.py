@@ -44,7 +44,7 @@ def parse_barcode_pdf(upload):
         first = lines[0]
         order_match = re.match(r"([A-Z0-9-]+)", first, re.I)
         style_vals = next_value("STYLE", ("COLOR", "COLOUR"))
-        colour_vals = next_value("COLOR|COLOUR", ("SIZE",))
+        colour_vals = next_value("(?:COLOR|COLOUR)", ("SIZE",))
         size_vals = next_value("SIZE", ("QTY",))
         qty_vals = next_value("QTY", ("DATE",))
         nw_vals = next_value("N\\.?\\s*W\\.?", ("G\\.?\\s*W\\.?",))
@@ -174,7 +174,7 @@ def generate_barcode_scan_outputs(pdf_upload, packing_upload, scan_upload):
         row_items = [
             item for item in records
             if _n(item["style"]) == style and _n(item["colour"]) == colour
-            and set(item.get("sizes", [item["size"]])).intersection(row_sizes)
+            and set(item.get("sizes", [item["size"]])) == set(row_sizes)
         ]
         if not row_items:
             continue
@@ -187,7 +187,11 @@ def generate_barcode_scan_outputs(pdf_upload, packing_upload, scan_upload):
         for item in row_items:
             for size in set(item.get("sizes", [item["size"]])).intersection(row_sizes):
                 matched.add((_n(item["style"]), _n(item["colour"]), size))
-                expected_by_size[(_n(item["style"]), _n(item["colour"]), size)] = 1
+                raw_count = packing_ws.cell(row, carton_header).value if carton_header else None
+                try:
+                    expected_by_size[(_n(item["style"]), _n(item["colour"]), size)] = int(float(raw_count))
+                except (TypeError, ValueError):
+                    pass
     missing = [
         f"{key[0]} / {key[1]} / {key[2]}"
         for key in groups if not set(key[2].split(", ")).issubset(
