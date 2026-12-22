@@ -24,39 +24,53 @@ def _last4(code):
 def parse_barcode_pdf(upload):
     doc = fitz.open(stream=upload.getvalue(), filetype="pdf")
     records = []
+    label_re = re.compile(r"^(STYLE|COLouR|COLOR|SIZE|QTY|N\.?\s*W\.?|G\.?\s*W\.?|MEAS)\s*:\s*(.*)$", re.I)
     for page_no, page in enumerate(doc, 1):
         lines = [re.sub(r"\s+", " ", x).strip() for x in page.get_text("text").splitlines() if x.strip()]
         if not lines:
             continue
 
-        def next_value(label, stop_labels=()):
-            try:
-                i = next(i for i, line in enumerate(lines) if re.fullmatch(label + r"\s*:?", line, re.I))
-            except StopIteration:
-                return ""
-            vals = []
-            for line in lines[i + 1:]:
-                if any(re.fullmatch(x + r"\s*:?", line, re.I) for x in stop_labels):
-                    break
-                vals.append(line)
-            return vals
+        fields = {}
+        current = None
+        for line in lines:
+            match = label_re.match(line)
+            if match:
+                label = re.sub(r"[^A-Z]", "", match.group(1).upper())
+                value = match.group(2).strip()
+                fields.setdefault(label, [])
+                if value:
+                    fields[label].append(value)
+                current = label
+            elif current:
+                fields.setdefault(current, []).append(line)
 
         first = lines[0]
         order_match = re.match(r"([A-Z0-9-]+)", first, re.I)
-        style_vals = next_value("STYLE", ("COLOR", "COLOUR"))
-        colour_vals = next_value("(?:COLOR|COLOUR)", ("SIZE",))
-        size_vals = next_value("SIZE", ("QTY",))
-        qty_vals = next_value("QTY", ("DATE",))
-        nw_vals = next_value(r"N\.?\s*W\.?", (r"G\.?\s*W\.?",))
-        gw_vals = next_value(r"G\.?\s*W\.?", ("MEAS",))
-        barcode_match = re.search(r"(?<!\d)(\d{12,18})(?!\d)", "\n".join(lines))
+        style_vals = fields.get("STYLE", [])
+        colour_vals = fields.get("COLOR", fields.get("COLOUR", []))
+        size_vals = fields.get("SIZE", [])
+        qty_vals = fields.get("QTY", [])
+        nw_vals = fields.get("NW", [])
+        gw_vals = fields.get("GW", [])
+
         sizes = [_size(x) for x in size_vals if re.fullmatch(r"[A-Z0-9]+", x, re.I)]
         quantities = []
         for x in qty_vals:
             m = re.search(r"[\d,]+", x)
             if m:
                 quantities.append(int(m.group(0).replace(",", "")))
-        if not all([order_match, style_vals, colour_vals, sizes, quantities, nw_vals, gw_vals, barcode_match]):
+        barcode_match = re.search(r"(?<!\d)(\d{12,18})(?!\d)", "\n".join(lines))
+
+        def weight_value(values):
+            for value in values:
+                m = re.search(r"[-+]?\d+(?:\.\d+)?", value)
+                if m:
+                    return float(m.group(0))
+            return None
+
+        nw = weight_value(nw_vals)
+        gw = weight_value(gw_vals)
+        if not all([order_match, style_vals, colour_vals, sizes, quantities, barcode_match]) or nw is None or gw is None:
             continue
         qty = sum(quantities)
         records.append({
@@ -64,8 +78,7 @@ def parse_barcode_pdf(upload):
             "style": style_vals[0], "colour": colour_vals[0],
             "size": ", ".join(sizes), "sizes": sizes,
             "size_qty": dict(zip(sizes, quantities)),
-            "qty": qty, "nw": float(re.search(r"[\d.]+", nw_vals[0]).group(0)),
-            "gw": float(re.search(r"[\d.]+", gw_vals[0]).group(0)),
+            "qty": qty, "nw": nw, "gw": gw,
             "barcode": barcode_match.group(1),
         })
     doc.close()
@@ -259,7 +272,14 @@ def generate_barcode_scan_outputs(pdf_upload, packing_upload, scan_upload):
         key = (_n(item["order"]), _n(item["style"]), _n(item["colour"]), size_signature)
         carton_groups.setdefault(key, []).append(item)
     output_row = data_start
-    for group_key in sorted(carton_groups):
+    for group_key in sorted(
+        carton_groups,
+        key=lambda key: (
+            key[0], key[1], key[2],
+            min((size_order.get(size, 99), size) for size in key[3]),
+            tuple((size_order.get(size, 99), size) for size in key[3])
+        )
+    ):
         items = sorted(carton_groups[group_key], key=lambda x: x["page"])
         total = len(items)
         for index, item in enumerate(items, 1):
