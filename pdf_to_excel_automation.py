@@ -209,6 +209,46 @@ def build_workbook(records):
         cell.alignment = Alignment(horizontal="center", vertical="center", wrap_text=True)
         cell.border = body_border
 
+    # A PDF containing multiple sizes for the same Order/Style/Colour is a mixed-carton PDF.
+    # Keep its detailed size summary at the very end of the Summary sheet.
+    mixed_groups = defaultdict(list)
+    for item in records:
+        source_file = item.get("source_file", "PDF")
+        mixed_groups[(source_file, item["order"], item["style"], item["colour"])].append(item)
+    mixed_rows = []
+    for (source_file, order, style, colour), items in mixed_groups.items():
+        sizes = sorted({item["size"] for item in items}, key=_size_key)
+        if len(sizes) > 1:
+            mixed_rows.append((
+                source_file, order, style, colour, ", ".join(sizes),
+                len(items), sum(item["qty"] for item in items),
+            ))
+    if mixed_rows:
+        section_row = summary.max_row + 2
+        summary.merge_cells(start_row=section_row, start_column=1, end_row=section_row, end_column=13)
+        title_cell = summary.cell(section_row, 1, "MIXED CARTON SUMMARY — SAME PDF HAS MULTIPLE SIZES")
+        title_cell.font = Font(name="Calibri", size=12, bold=True, color="FFFFFF")
+        title_cell.fill = header_fill
+        title_cell.alignment = Alignment(horizontal="center", vertical="center")
+        summary.row_dimensions[section_row].height = 24
+        mixed_headers = ["PDF FILE", "ORDER/PO", "STYLE", "COLOR", "MIXED SIZES", "TOTAL CARTON", "TOTAL QTY"]
+        header_row = section_row + 1
+        for col, value in enumerate(mixed_headers, start=1):
+            cell = summary.cell(header_row, col, value)
+            cell.font = header_font
+            cell.fill = header_fill
+            cell.alignment = Alignment(horizontal="center", vertical="center", wrap_text=True)
+            cell.border = body_border
+        for row_values in mixed_rows:
+            summary.append(list(row_values))
+            row_no = summary.max_row
+            for cell in summary[row_no]:
+                cell.font = Font(name="Calibri", size=11, color="000000")
+                cell.fill = alternate_fill if row_no % 2 else white_fill
+                cell.alignment = Alignment(horizontal="center", vertical="center", wrap_text=True)
+                cell.border = body_border
+            summary.row_dimensions[row_no].height = 22
+
     widths_summary = [6, 22, 12, 20, 8, 13, 11, 12, 55, 14, 14, 15, 15]
     widths_full = [6, 22, 12, 20, 8, 10, 24, 14, 12, 12]
     for ws, widths in ((summary, widths_summary), (full, widths_full)):
