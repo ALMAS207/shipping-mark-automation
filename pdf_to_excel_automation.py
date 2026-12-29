@@ -263,6 +263,12 @@ def render_pdf_to_excel_module():
         "📄 একসাথে একাধিক Barcode / Carton PDF Upload করুন",
         type=["pdf"], accept_multiple_files=True, key="pdf_to_excel_source",
     )
+    selected_count = len(pdf_files) if pdf_files else 0
+    st.info(f"বর্তমানে নির্বাচিত PDF ফাইল: {selected_count}টি")
+    if pdf_files:
+        with st.expander("নির্বাচিত PDF ফাইলের তালিকা", expanded=False):
+            for index, pdf_file in enumerate(pdf_files, start=1):
+                st.write(f"{index}. {pdf_file.name} — {pdf_file.size:,} bytes")
     if st.button("🚀 সব PDF থেকে এক Excel তৈরি করুন", type="primary", use_container_width=True, key="run_pdf_to_excel"):
         if not pdf_files:
             st.error("প্রথমে এক বা একাধিক PDF Upload করুন।")
