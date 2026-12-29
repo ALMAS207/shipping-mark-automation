@@ -183,9 +183,22 @@ def build_workbook(records):
         summary.cell(row, 6).number_format = '0'
         summary.cell(row, 7).number_format = '0'
     summary.auto_filter.ref = f"A1:L{summary.max_row - 1}"
-    for row in range(2, full.max_row + 1):
+    full_total_row = full.max_row + 1
+    full.cell(full_total_row, 1, "TOTAL")
+    for col in (5, 8, 9):
+        letter = get_column_letter(col)
+        full.cell(full_total_row, col, f"=SUM({letter}2:{letter}{full_total_row - 1})")
+    for row in range(2, full_total_row):
         full.cell(row, 6).number_format = "@"
         full.cell(row, 7).number_format = "@"
+    full.auto_filter.ref = f"A1:I{full_total_row - 1}"
+
+    for ws, row_no in ((summary, total_row), (full, full_total_row)):
+        ws.row_dimensions[row_no].height = 22
+        for cell in ws[row_no]:
+            cell.font = Font(name="Calibri", size=11, bold=True, color="FFFFFF")
+            cell.fill = header_fill
+            cell.alignment = Alignment(horizontal="center", vertical="center", wrap_text=True)
     return wb
 
 
@@ -210,7 +223,7 @@ def render_pdf_to_excel_module():
             st.success(
                 f"Excel তৈরি হয়েছে: PDF পৃষ্ঠা {len(records)}টি, "
                 f"Unique Barcode {len({x['barcode'] for x in records})}টি, "
-                f"Style-Colour-Size Group {wb['Summary (Style-Color-Size)'].max_row - 1}টি।"
+                f"Style-Colour-Size Group {wb['Summary (Style-Color-Size)'].max_row - 2}টি।"
             )
             st.download_button(
                 "⬇️ Excel Download",
