@@ -86,19 +86,6 @@ def parse_pdf(pdf_bytes):
     if not records:
         raise ValueError("PDF থেকে কোনো valid carton record পাওয়া যায়নি।")
 
-    grouped_checks = defaultdict(list)
-    for item in records:
-        grouped_checks[(item["style"], item["colour"], item["size"])].append(item)
-    for (style, colour, size), items in grouped_checks.items():
-        for field, label in (("qty", "QTY"), ("nw", "N.W"), ("gw", "G.W")):
-            values = {item[field] for item in items}
-            if len(values) > 1:
-                errors.append(
-                    f"Style {style} / Colour {colour} / Size {size}: "
-                    f"{label} value এক নয় — {sorted(values)}"
-                )
-    if errors:
-        raise ValueError("PDF QC ব্যর্থ — কোনো তথ্য বাদ দিয়ে Excel তৈরি করা হয়নি:\\n" + "\\n".join(errors[:30]))
     return records
 
 
@@ -132,9 +119,13 @@ def build_workbook(records):
             cell.border = Border(bottom=Side(style="medium", color="FFFFFF"))
         ws.row_dimensions[1].height = 30
 
-    for item in sorted(records, key=lambda x: (x["style"].upper(), x["colour"].upper(), _size_key(x["size"]), x["barcode"])):
+    ordered_records = sorted(
+        records,
+        key=lambda x: (x["style"].upper(), x["colour"].upper(), _size_key(x["size"]), x["barcode"]),
+    )
+    for sl, item in enumerate(ordered_records, start=1):
         full.append([
-            full.max_row, item["style"], item["colour"], item["size"], item["qty"],
+            sl, item["style"], item["colour"], item["size"], item["qty"],
             item["barcode"], item["last4"], item["nw"], item["gw"],
         ])
 
@@ -142,15 +133,31 @@ def build_workbook(records):
     for item in records:
         grouped[(item["style"], item["colour"], item["size"])].append(item)
     keys = sorted(grouped, key=lambda k: (k[0].upper(), k[1].upper(), _size_key(k[2])))
-    for key in keys:
+    for sl, key in enumerate(keys, start=1):
         items = sorted(grouped[key], key=lambda x: x["barcode"])
         first = items[0]
-        sl = summary.max_row + 1
+        qty_values = {x["qty"] for x in items}
+        nw_values = {x["nw"] for x in items}
+        gw_values = {x["gw"] for x in items}
+        qty_per_ctn = next(iter(qty_values)) if len(qty_values) == 1 else "VARIES"
+        nw_per_ctn = next(iter(nw_values)) if len(nw_values) == 1 else "VARIES"
+        gw_per_ctn = next(iter(gw_values)) if len(gw_values) == 1 else "VARIES"
         summary.append([
-            sl, first["style"], first["colour"], first["size"], first["qty"],
-            len(items), f"=E{sl}*F{sl}", ", ".join(x["last4"] for x in items),
-            first["nw"], first["gw"], f"=I{sl}*F{sl}", f"=J{sl}*F{sl}",
+            sl, first["style"], first["colour"], first["size"], qty_per_ctn,
+            len(items), sum(x["qty"] for x in items),
+            ", ".join(x["last4"] for x in items),
+            nw_per_ctn, gw_per_ctn, sum(x["nw"] for x in items), sum(x["gw"] for x in items),
         ])
+
+    total_row = summary.max_row + 1
+    summary.cell(total_row, 1, "TOTAL")
+    for col in (6, 7, 11, 12):
+        letter = get_column_letter(col)
+        summary.cell(total_row, col, f"=SUM({letter}2:{letter}{total_row - 1})")
+    for cell in summary[total_row]:
+        cell.font = Font(name="Calibri", size=11, bold=True, color="FFFFFF")
+        cell.fill = header_fill
+        cell.alignment = Alignment(horizontal="center", vertical="center", wrap_text=True)
 
     widths_summary = [6, 12, 20, 8, 13, 11, 12, 55, 14, 14, 15, 15]
     widths_full = [6, 12, 20, 8, 10, 24, 14, 12, 12]
@@ -175,6 +182,7 @@ def build_workbook(records):
         summary.cell(row, 5).number_format = '0'
         summary.cell(row, 6).number_format = '0'
         summary.cell(row, 7).number_format = '0'
+    summary.auto_filter.ref = f"A1:L{summary.max_row - 1}"
     for row in range(2, full.max_row + 1):
         full.cell(row, 6).number_format = "@"
         full.cell(row, 7).number_format = "@"
