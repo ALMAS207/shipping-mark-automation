@@ -488,9 +488,12 @@ def metadata(rows):
                             order = candidate
                             break
             if re.search(r"STYLE\s*NO", s, re.I):
-                m = re.search(r"STYLE\s*NO\.?\s*[:#-]?\s*([A-Z0-9-]+)", s, re.I)
+                m = re.search(r"STYLE\s*NO\.?\s*[:#-]?\s*([A-Z0-9]+(?:[\s-]+[A-Z0-9]+)*)", s, re.I)
                 if m:
-                    style = m.group(1)
+                    # Some Packing Lists split one Style No. with an internal space,
+                    # e.g. "10NS 27NIG345". Normalize the complete value so it
+                    # matches the same Style in the Shipping Mark Format.
+                    style = re.sub(r"[^A-Z0-9]", "", m.group(1).upper())
                 else:
                     for adjacent in row[ci + 1:ci + 6]:
                         candidate = text(adjacent)
