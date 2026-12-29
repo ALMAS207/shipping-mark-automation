@@ -150,7 +150,7 @@ def build_workbook(records):
         ])
 
     total_row = summary.max_row + 1
-    summary.cell(total_row, 1, "TOTAL")
+    summary.cell(total_row, 2, "TOTAL")
     for col in (6, 7, 11, 12):
         letter = get_column_letter(col)
         summary.cell(total_row, col, f"=SUM({letter}2:{letter}{total_row - 1})")
@@ -184,7 +184,8 @@ def build_workbook(records):
         summary.cell(row, 7).number_format = '0'
     summary.auto_filter.ref = f"A1:L{summary.max_row - 1}"
     full_total_row = full.max_row + 1
-    full.cell(full_total_row, 1, "TOTAL")
+    full.cell(full_total_row, 1, f"=COUNTA(F2:F{full_total_row - 1})")
+    full.cell(full_total_row, 2, "TOTAL")
     for col in (5, 8, 9):
         letter = get_column_letter(col)
         full.cell(full_total_row, col, f"=SUM({letter}2:{letter}{full_total_row - 1})")
