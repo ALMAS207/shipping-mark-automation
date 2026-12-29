@@ -106,7 +106,10 @@ def build_workbook(records):
     navy = "1F4E78"
     header_fill = PatternFill("solid", fgColor=navy)
     header_font = Font(name="Calibri", size=11, bold=True, color="FFFFFF")
-    thin_blue = Side(style="thin", color="B8CBE0")
+    thin_gray = Side(style="thin", color="BFBFBF")
+    body_border = Border(left=thin_gray, right=thin_gray, top=thin_gray, bottom=thin_gray)
+    alternate_fill = PatternFill("solid", fgColor="F2F2F2")
+    white_fill = PatternFill("solid", fgColor="FFFFFF")
     for ws, headers in ((summary, summary_headers), (full, full_headers)):
         ws.append(headers)
         ws.freeze_panes = "A2"
@@ -158,6 +161,7 @@ def build_workbook(records):
         cell.font = Font(name="Calibri", size=11, bold=True, color="FFFFFF")
         cell.fill = header_fill
         cell.alignment = Alignment(horizontal="center", vertical="center", wrap_text=True)
+        cell.border = body_border
 
     widths_summary = [6, 12, 20, 8, 13, 11, 12, 55, 14, 14, 15, 15]
     widths_full = [6, 12, 20, 8, 10, 24, 14, 12, 12]
@@ -165,10 +169,12 @@ def build_workbook(records):
         for i, width in enumerate(widths, start=1):
             ws.column_dimensions[get_column_letter(i)].width = width
         for row in ws.iter_rows(min_row=2):
+            row_fill = alternate_fill if row[0].row % 2 == 1 else white_fill
             for cell in row:
                 cell.font = Font(name="Calibri", size=11, color="000000")
-                cell.alignment = Alignment(vertical="center", wrap_text=(cell.column == 8 and ws == summary))
-                cell.border = Border(bottom=thin_blue)
+                cell.fill = row_fill
+                cell.alignment = Alignment(horizontal="center", vertical="center", wrap_text=(cell.column == 8 and ws == summary))
+                cell.border = body_border
             ws.row_dimensions[row[0].row].height = 20
         ws.sheet_properties.pageSetUpPr.fitToPage = True
         ws.page_setup.fitToWidth = 1
@@ -200,6 +206,7 @@ def build_workbook(records):
             cell.font = Font(name="Calibri", size=11, bold=True, color="FFFFFF")
             cell.fill = header_fill
             cell.alignment = Alignment(horizontal="center", vertical="center", wrap_text=True)
+            cell.border = body_border
     return wb
 
 
