@@ -126,8 +126,8 @@ def parse_multiple_pdfs(pdf_files):
             all_records.append(item)
     if batch_errors:
         raise ValueError(
-            "Batch PDF QC ব্যর্থ — কোনো PDF-এর তথ্য বাদ দিয়ে Excel তৈরি করা হয়নি:\\n"
-            + "\\n".join(batch_errors[:50])
+            "Batch PDF QC ব্যর্থ — কোনো PDF-এর তথ্য বাদ দিয়ে Excel তৈরি করা হয়নি:\n"
+            + "\n".join(batch_errors[:50])
         )
     if not all_records:
         raise ValueError("আপলোড করা PDF ফাইলগুলো থেকে কোনো valid carton record পাওয়া যায়নি।")
@@ -258,7 +258,7 @@ def build_workbook(records):
 
 def render_pdf_to_excel_module():
     st.markdown("## PDF to Excel Automation Pro")
-    st.caption("একসাথে একাধিক PDF Upload করুন — সব ফাইলের Order/PO, Style, Colour ও Size আলাদা রেখে এক Excel-এ সাজানো হবে। Order মিশবে না; Barcode duplicate ও প্রতিটি PDF-এর QC পরীক্ষা হবে।")
+    st.caption("MULTI-PDF MODE: একসাথে একাধিক PDF Upload করুন — প্রতিটি PDF-এর সব পৃষ্ঠা পড়া হবে এবং সব Order/PO, Style, Colour ও Size আলাদা রেখে একটি Excel তৈরি হবে।")
     pdf_files = st.file_uploader(
         "📄 একসাথে একাধিক Barcode / Carton PDF Upload করুন",
         type=["pdf"], accept_multiple_files=True, key="pdf_to_excel_source",
@@ -277,10 +277,16 @@ def render_pdf_to_excel_module():
             order_count = len({x["order"] for x in records})
             st.success(
                 f"Excel তৈরি হয়েছে: PDF ফাইল {len(pdf_files)}টি, "
-                f"Carton/Page {len(records)}টি, Order/PO {order_count}টি, "
+                f"মোট PDF পৃষ্ঠা/Carton {len(records)}টি, Order/PO {order_count}টি, "
                 f"Unique Barcode {len({x['barcode'] for x in records})}টি, "
                 f"Style-Colour-Size Group {wb['Summary (Style-Color-Size)'].max_row - 2}টি।"
             )
+            file_counts = defaultdict(int)
+            for item in records:
+                file_counts[item.get("source_file", "PDF")] += 1
+            with st.expander("প্রতিটি PDF-এর Page/Carton হিসাব", expanded=False):
+                for filename, count in file_counts.items():
+                    st.write(f"• {filename}: {count}টি Page/Carton")
             st.download_button(
                 "⬇️ Combined Excel Download",
                 data=output.getvalue(),
