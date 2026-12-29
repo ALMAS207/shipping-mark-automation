@@ -85,6 +85,20 @@ def parse_pdf(pdf_bytes):
         raise ValueError("PDF QC ব্যর্থ — কোনো তথ্য বাদ দিয়ে Excel তৈরি করা হয়নি:\n" + "\n".join(errors[:30]))
     if not records:
         raise ValueError("PDF থেকে কোনো valid carton record পাওয়া যায়নি।")
+
+    grouped_checks = defaultdict(list)
+    for item in records:
+        grouped_checks[(item["style"], item["colour"], item["size"])].append(item)
+    for (style, colour, size), items in grouped_checks.items():
+        for field, label in (("qty", "QTY"), ("nw", "N.W"), ("gw", "G.W")):
+            values = {item[field] for item in items}
+            if len(values) > 1:
+                errors.append(
+                    f"Style {style} / Colour {colour} / Size {size}: "
+                    f"{label} value এক নয় — {sorted(values)}"
+                )
+    if errors:
+        raise ValueError("PDF QC ব্যর্থ — কোনো তথ্য বাদ দিয়ে Excel তৈরি করা হয়নি:\\n" + "\\n".join(errors[:30]))
     return records
 
 
@@ -102,9 +116,9 @@ def build_workbook(records):
         "SL", "STYLE", "COLOR", "SIZE", "QTY", "Full Barcode (18 Digits)",
         "Last 4 Digits", "N.W (KG)", "G.W (KG)",
     ]
-    navy = "17365D"
+    navy = "1F4E78"
     header_fill = PatternFill("solid", fgColor=navy)
-    header_font = Font(name="Arial", size=10, bold=True, color="FFFFFF")
+    header_font = Font(name="Calibri", size=11, bold=True, color="FFFFFF")
     thin_blue = Side(style="thin", color="B8CBE0")
     for ws, headers in ((summary, summary_headers), (full, full_headers)):
         ws.append(headers)
@@ -116,7 +130,7 @@ def build_workbook(records):
             cell.font = header_font
             cell.alignment = Alignment(horizontal="center", vertical="center", wrap_text=True)
             cell.border = Border(bottom=Side(style="medium", color="FFFFFF"))
-        ws.row_dimensions[1].height = 32
+        ws.row_dimensions[1].height = 30
 
     for item in sorted(records, key=lambda x: (x["style"].upper(), x["colour"].upper(), _size_key(x["size"]), x["barcode"])):
         full.append([
@@ -131,24 +145,24 @@ def build_workbook(records):
     for key in keys:
         items = sorted(grouped[key], key=lambda x: x["barcode"])
         first = items[0]
-        sl = summary.max_row
+        sl = summary.max_row + 1
         summary.append([
             sl, first["style"], first["colour"], first["size"], first["qty"],
             len(items), f"=E{sl}*F{sl}", ", ".join(x["last4"] for x in items),
             first["nw"], first["gw"], f"=I{sl}*F{sl}", f"=J{sl}*F{sl}",
         ])
 
-    widths_summary = [7, 15, 23, 10, 15, 12, 13, 58, 15, 15, 17, 17]
-    widths_full = [7, 15, 23, 10, 10, 24, 15, 13, 13]
+    widths_summary = [6, 12, 20, 8, 13, 11, 12, 55, 14, 14, 15, 15]
+    widths_full = [6, 12, 20, 8, 10, 24, 14, 12, 12]
     for ws, widths in ((summary, widths_summary), (full, widths_full)):
         for i, width in enumerate(widths, start=1):
             ws.column_dimensions[get_column_letter(i)].width = width
         for row in ws.iter_rows(min_row=2):
             for cell in row:
-                cell.font = Font(name="Arial", size=10, color="000000")
+                cell.font = Font(name="Calibri", size=11, color="000000")
                 cell.alignment = Alignment(vertical="center", wrap_text=(cell.column == 8 and ws == summary))
                 cell.border = Border(bottom=thin_blue)
-            ws.row_dimensions[row[0].row].height = 22
+            ws.row_dimensions[row[0].row].height = 20
         ws.sheet_properties.pageSetUpPr.fitToPage = True
         ws.page_setup.fitToWidth = 1
         ws.page_setup.fitToHeight = 0
@@ -169,7 +183,7 @@ def build_workbook(records):
 
 def render_pdf_to_excel_module():
     st.markdown("## PDF to Excel Automation Pro")
-    st.caption("শুধু PDF Upload করুন — নির্ধারিত দুই-Sheet Excel Format স্বয়ংক্রিয়ভাবে তৈরি হবে।")
+    st.caption("শুধু PDF Upload করুন — PDF-এ যত Style, Colour ও Size থাকবে, সবগুলো ধরে দুই-Sheet Excel তৈরি হবে। কোনো নির্দিষ্ট সংখ্যা hardcode করা নেই।")
     pdf_file = st.file_uploader(
         "📄 Barcode / Carton PDF Upload করুন",
         type=["pdf"], accept_multiple_files=False, key="pdf_to_excel_source",
