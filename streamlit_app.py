@@ -7,7 +7,7 @@ from collections import Counter, defaultdict
 
 import streamlit as st
 from packing_list_automation import render_packing_list_module
-from barcode_scan_automation import render_barcode_scan_module
+from pdf_to_excel_automation import render_pdf_to_excel_module
 import xlrd
 from openpyxl import load_workbook
 from openpyxl.drawing.image import Image as XLImage
@@ -1407,8 +1407,7 @@ st.markdown("""
 # Packing List module is placed first so the PDF upload is immediately visible.
 st.divider()
 render_packing_list_module()
-st.divider()
-render_barcode_scan_module()
+render_pdf_to_excel_module()
 st.divider()
 
 with st.expander("কাজের নিয়ম ও গুরুত্বপূর্ণ তথ্য", expanded=False):
