@@ -104,6 +104,36 @@ def parse_pdf(pdf_bytes):
     return records
 
 
+def parse_multiple_pdfs(pdf_files):
+    """Parse a batch of PDFs and validate barcodes across the whole batch."""
+    all_records, batch_errors, seen = [], [], {}
+    for pdf_file in pdf_files:
+        filename = getattr(pdf_file, "name", "uploaded.pdf")
+        try:
+            records = parse_pdf(pdf_file.getvalue())
+        except Exception as exc:
+            batch_errors.append(f"{filename}: {exc}")
+            continue
+        for item in records:
+            barcode = item["barcode"]
+            if barcode in seen:
+                batch_errors.append(
+                    f"{filename}: Duplicate barcode {barcode}; আগে পাওয়া গেছে {seen[barcode]}"
+                )
+                continue
+            seen[barcode] = filename
+            item["source_file"] = filename
+            all_records.append(item)
+    if batch_errors:
+        raise ValueError(
+            "Batch PDF QC ব্যর্থ — কোনো PDF-এর তথ্য বাদ দিয়ে Excel তৈরি করা হয়নি:\\n"
+            + "\\n".join(batch_errors[:50])
+        )
+    if not all_records:
+        raise ValueError("আপলোড করা PDF ফাইলগুলো থেকে কোনো valid carton record পাওয়া যায়নি।")
+    return all_records
+
+
 def build_workbook(records):
     wb = Workbook()
     summary = wb.active
@@ -228,31 +258,33 @@ def build_workbook(records):
 
 def render_pdf_to_excel_module():
     st.markdown("## PDF to Excel Automation Pro")
-    st.caption("শুধু PDF Upload করুন — যত Order/PO, Style, Colour ও Size থাকবে, সবগুলো আলাদা করে দুই-Sheet Excel তৈরি হবে। Order মিশবে না; কোনো নির্দিষ্ট সংখ্যা hardcode করা নেই।")
-    pdf_file = st.file_uploader(
-        "📄 Barcode / Carton PDF Upload করুন",
-        type=["pdf"], accept_multiple_files=False, key="pdf_to_excel_source",
+    st.caption("একসাথে একাধিক PDF Upload করুন — সব ফাইলের Order/PO, Style, Colour ও Size আলাদা রেখে এক Excel-এ সাজানো হবে। Order মিশবে না; Barcode duplicate ও প্রতিটি PDF-এর QC পরীক্ষা হবে।")
+    pdf_files = st.file_uploader(
+        "📄 একসাথে একাধিক Barcode / Carton PDF Upload করুন",
+        type=["pdf"], accept_multiple_files=True, key="pdf_to_excel_source",
     )
-    if st.button("🚀 PDF থেকে Excel তৈরি করুন", type="primary", use_container_width=True, key="run_pdf_to_excel"):
-        if pdf_file is None:
-            st.error("প্রথমে PDF Upload করুন।")
+    if st.button("🚀 সব PDF থেকে এক Excel তৈরি করুন", type="primary", use_container_width=True, key="run_pdf_to_excel"):
+        if not pdf_files:
+            st.error("প্রথমে এক বা একাধিক PDF Upload করুন।")
             return
         try:
-            with st.spinner("PDF-এর প্রতিটি পৃষ্ঠা পড়া ও Barcode QC করা হচ্ছে..."):
-                records = parse_pdf(pdf_file.getvalue())
+            with st.spinner(f"{len(pdf_files)}টি PDF-এর প্রতিটি পৃষ্ঠা পড়া ও Barcode QC করা হচ্ছে..."):
+                records = parse_multiple_pdfs(pdf_files)
                 wb = build_workbook(records)
                 output = BytesIO()
                 wb.save(output)
                 output.seek(0)
+            order_count = len({x["order"] for x in records})
             st.success(
-                f"Excel তৈরি হয়েছে: PDF পৃষ্ঠা {len(records)}টি, "
+                f"Excel তৈরি হয়েছে: PDF ফাইল {len(pdf_files)}টি, "
+                f"Carton/Page {len(records)}টি, Order/PO {order_count}টি, "
                 f"Unique Barcode {len({x['barcode'] for x in records})}টি, "
                 f"Style-Colour-Size Group {wb['Summary (Style-Color-Size)'].max_row - 2}টি।"
             )
             st.download_button(
-                "⬇️ Excel Download",
+                "⬇️ Combined Excel Download",
                 data=output.getvalue(),
-                file_name=f"{pdf_file.name.rsplit('.', 1)[0]}_Barcode_Weight_Summary.xlsx",
+                file_name="Combined_Barcode_Weight_Summary.xlsx",
                 mime="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
                 use_container_width=True,
                 key="download_pdf_to_excel",
